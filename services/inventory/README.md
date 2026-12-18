@@ -43,3 +43,8 @@ sqlc generate
 docker run -d --name inventory-db -e POSTGRES_PASSWORD=dev -p 5432:5432 postgres:16
 migrate -path db/migrations -database "postgres://postgres:dev@localhost:5432/postgres?sslmode=disable" up
 ```
+
+## Known issues (TODO)
+
+- **Expired hold blocks the same user until the sweeper runs.** The seats free up when `held_until` passes, but the user's old `seat_holds` row stays `ACTIVE` until the sweeper marks it `EXPIRED`. Until then, the index `seat_holds_one_active_per_user_event` rejects that user's new hold for the same event with `409 ACTIVE_HOLD_EXISTS`.
+  Fix: in the `POST /holds` transaction, first expire the user's own stale hold for this event (`status='ACTIVE' AND expires_at < now()`), release its tickets, write `HoldExpired` to the outbox, then create the new hold. Add a test: hold, backdate `expires_at`, the same user holds again → 201.

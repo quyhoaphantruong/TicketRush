@@ -18,6 +18,6 @@ UPDATE outbox SET published_at = now()
 WHERE id = ANY(@ids::uuid[]);
 
 -- name: DeletePublishedBefore :execrows
--- Housekeeping, so the table doesn't grow forever.
+-- Housekeeping, so the table does not grow forever.
 DELETE FROM outbox
 WHERE published_at IS NOT NULL AND published_at < @before;

@@ -9,7 +9,7 @@ RETURNING *;
 SELECT * FROM seat_holds WHERE id = @id;
 
 -- name: GetHoldByIdempotencyKey :one
--- A retried POST /holds with the same key returns this hold i nstead of creating a new one.
+-- A retried POST /holds with the same key returns this hold instead of creating a new one.
 SELECT * FROM seat_holds
 WHERE user_id = @user_id AND idempotency_key = @idempotency_key;
 

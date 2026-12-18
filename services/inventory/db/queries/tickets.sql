@@ -20,9 +20,9 @@ ORDER BY seat_id;
 -- name: HoldTickets :many
 -- Step 2 of POST /holds, in the same transaction as CreateHold.
 -- If fewer rows come back than seats were requested, ROLLBACK and call ListUnavailableSeats.
--- Rows are locked in seat_id order, so two overlapping holds can't deadlock each other.
+-- Rows are locked in seat_id order, so two overlapping holds cannot deadlock each other.
 -- FOR UPDATE re-checks the WHERE clause after waiting, so a seat taken meanwhile drops out.
--- The Go code must reject duplicate seat IDs first, or the row count won't match.
+-- The Go code must reject duplicate seat IDs first, or the row count will not match.
 WITH free AS (
     SELECT t.event_id, t.seat_id
     FROM tickets t
@@ -35,7 +35,7 @@ WITH free AS (
 UPDATE tickets
 SET status     = 'HELD',
     hold_id    = @hold_id,
-    held_until = @expires_at::timestamptz + interval '2 minutes',
+    held_until = sqlc.arg(expires_at)::timestamptz + interval '2 minutes',
     updated_at = now()
 FROM free
 WHERE tickets.event_id = free.event_id
@@ -44,7 +44,7 @@ RETURNING tickets.seat_id, tickets.price_cents, tickets.currency;
 
 -- name: ListUnavailableSeats :many
 -- After a failed hold: the seats that are taken (409 SEAT_TAKEN, details.seat_ids).
--- If this returns nothing, the request had seats that don't exist in the event (400 INVALID_SEATS).
+-- If this returns nothing, the request had seats that do not exist in the event (400 INVALID_SEATS).
 SELECT seat_id FROM tickets
 WHERE event_id = @event_id
   AND seat_id = ANY(@seat_ids::uuid[])
@@ -89,3 +89,11 @@ WHERE hold_id = @hold_id AND status = 'HELD';
 UPDATE tickets
 SET status = 'AVAILABLE', hold_id = NULL, booking_id = NULL, updated_at = now()
 WHERE booking_id = @booking_id AND status = 'BOOKED';
+
+-- name: GetSeatPrices :many
+-- Rebuilds the total of an idempotent replay of POST /holds. Prices are fixed per seat,
+-- so this works even after the hold has expired or been booked.
+SELECT seat_id, price_cents, currency FROM tickets
+WHERE event_id = sqlc.arg(event_id)
+  AND seat_id = ANY(sqlc.arg(seat_ids)::uuid[])
+ORDER BY seat_id;
