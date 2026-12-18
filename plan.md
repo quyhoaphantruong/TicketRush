@@ -1,0 +1,129 @@
+# TicketRush: Ticket Booking Microservices (Learning Plan)
+
+Goals: practice **AWS**, learn **Kubernetes**, write it in **Go**, and practice **system design** (microservices, scaling, consistency).
+
+> Rule zero: push to GitHub on day one. Keep design docs, ADRs and Terraform state (in S3) outside your local machine.
+
+Ticket booking is good practice because the hard problems are real ones. Thousands of people want the same few seats at the same moment. You must never sell a seat twice. And payment happens in a separate system, which can fail partway through.
+
+---
+
+## 1. Services (all in Go)
+
+| Service | What it does | What it teaches |
+|---|---|---|
+| **gateway** | Checks login tokens (JWT), rate limiting, routing | Edge concerns, token-bucket rate limiting |
+| **user** | Sign-up, login, profile | Basic CRUD service |
+| **catalog** | Events, venues, seat maps (mostly reads) | Caching with Redis, CDN, keeping reads separate from writes (CQRS) |
+| **inventory** | Holding seats for a few minutes, releasing them, confirming them | **Strong consistency** and concurrency control. This is the most important service |
+| **booking** | Order lifecycle; coordinates the steps of a purchase (a "saga") | Distributed transactions, undoing steps when one fails |
+| **payment** | Fake payment provider, or Stripe test mode | Idempotency keys, webhooks, retries |
+| **notification** | Email (AWS SES) after a booking | Async consumers, dead-letter queue (DLQ), at-least-once delivery |
+| **waiting-room** | Virtual queue for flash sales | Protecting the system under load, admission tokens |
+
+**Stack:** Go (`chi` or `connect-go`/gRPC, `pgx` + `sqlc`, `slog`), PostgreSQL, Redis, Kafka (Redpanda locally), OpenTelemetry.
+
+---
+
+## 2. System design problems to solve (and write down)
+
+- **No double booking.** Compare three approaches:
+  - Postgres `SELECT … FOR UPDATE`
+  - optimistic locking with a version column
+  - a Redis `SET NX PX` hold plus a unique `(event_id, seat_id)` constraint in the database as the final safety net
+
+  Write an ADR on which you chose and why.
+- **Seat hold expiry.** Hold a seat for 10 minutes. Decide how it is released: a TTL, a sweeper job, or delayed messages.
+- **Saga.** The steps are reserve → pay → confirm. If payment fails, release the seat. Decide between orchestration (one service directs the steps) and choreography (services react to each other's events).
+- **Transactional outbox.** Write the database row and the outgoing event in one transaction, so you never update the database and then lose the event. A relay publishes the event to Kafka afterwards.
+- **Idempotency.** Payment retries must not charge twice. Kafka consumers must cope with receiving the same message more than once.
+- **Where eventual consistency is OK:** notifications, search, analytics. Where strong consistency is required: inventory.
+- **Flash sale.** Example: 50k seats and 500k users in the first minute.
+  - Do the capacity estimate (requests per second, storage, bandwidth).
+  - Design the waiting room.
+  - Deal with hot partitions: one popular event gets all the traffic.
+- **Resilience:** timeouts, retries with backoff, circuit breakers, bulkheads, graceful shutdown.
+
+---
+
+## 3. Phases
+
+### Phase 0: Design on paper (about 1 week)
+- [x] Functional and non-functional requirements
+- [x] Capacity estimation
+- [ ] API contracts
+- [ ] Data model
+- [ ] High-level diagram
+- [ ] First ADRs: database choice, sync vs async calls between services, monorepo layout
+
+Do this the way you would in a system design interview. It is the practice.
+
+### Phase 1: Core booking, running locally
+- [ ] Build catalog, inventory and booking with `docker compose`, Postgres and Redis
+- ✅ Exit test: 1,000 goroutines try to grab the same seat, and exactly one wins
+
+### Phase 2: Async flows and the saga
+- [ ] Add Kafka, the outbox, payment and notification
+- [ ] Handle hold expiry and compensation (undoing earlier steps)
+- ✅ Exit test: kill payment partway through a purchase. The system recovers and the seat is released or confirmed. It never stays in limbo.
+
+### Phase 3: Kubernetes, locally
+- [ ] Use `kind` or `k3d`, with Helm charts or Kustomize
+- [ ] Learn Deployments, Services, Ingress, ConfigMaps and Secrets
+- [ ] Learn liveness/readiness probes, resource requests, the Horizontal Pod Autoscaler (HPA) and PodDisruptionBudgets
+- [ ] Run Postgres with the CloudNativePG operator
+- ✅ Exit test: the whole system runs with one command, and pods heal themselves when you delete them
+
+### Phase 4: Observability and resilience
+- [ ] Tracing: OpenTelemetry → Tempo or Jaeger
+- [ ] Metrics: Prometheus + Grafana. Logs: Loki
+- [ ] Define the four golden signals (latency, traffic, errors, saturation) and SLOs (service level objectives)
+- [ ] Chaos testing: kill pods, add network latency
+- ✅ Exit test: you can follow one booking across every service in a single trace
+
+### Phase 5: AWS
+- [ ] Infrastructure with Terraform
+- [ ] Platform: EKS (managed Kubernetes), ECR (container images), AWS Load Balancer Controller
+- [ ] Data stores: RDS Postgres and ElastiCache Redis
+- [ ] Messaging and email: SQS/SNS or self-hosted Kafka, plus SES
+- [ ] Secrets and access: Secrets Manager with External Secrets, and Pod Identity for AWS permissions
+- [ ] Delivery: S3 and CloudFront for the frontend
+- [ ] CI/CD: GitHub Actions (signing in to AWS with OIDC instead of stored keys) and ArgoCD for GitOps
+- ✅ Exit test: `git push` deploys automatically
+
+### Phase 6: Scale it
+- [ ] Simulate a flash sale with a k6 load test
+- [ ] Add scaling: KEDA (scales on Kafka backlog), Karpenter (adds nodes), read replicas, cache tuning
+- [ ] Find the bottleneck, fix it, and measure again
+- [ ] Write it up like a production postmortem
+
+### Stretch goals
+- Full-text search with OpenSearch fed by Debezium (CDC, change data capture)
+- Multi-AZ failover drill
+- mTLS with Linkerd
+- Multi-region read paths
+
+---
+
+## 4. AWS cost (important)
+
+The EKS control plane costs about $73 a month and a NAT gateway about $32 a month, even when idle. So:
+- Do phases 0–4 **entirely locally**, which costs nothing.
+- On AWS, run `terraform apply` when you start a session and `terraform destroy` when you finish.
+- Set an **AWS Budget alarm** (for example $20) before you create anything.
+- Use spot instances for nodes, and avoid MSK (managed Kafka). Run Kafka in the cluster with Strimzi or use SQS instead.
+
+---
+
+## 5. Repo layout (monorepo)
+
+```
+ticketrush/
+  docs/        design.md, adr/, diagrams/
+  services/    gateway/ user/ catalog/ inventory/ booking/ payment/ notification/ waitingroom/
+  pkg/         shared: outbox, otel, config, errors
+  api/         proto / openapi
+  deploy/      helm/ or kustomize/, argocd/
+  infra/       terraform/
+  loadtest/    k6 scripts
+```

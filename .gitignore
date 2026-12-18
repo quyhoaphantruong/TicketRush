@@ -1,0 +1,29 @@
+# draw.io temp/backup files
+.$*
+*.bkp
+*.dtmp
+
+# Go
+bin/
+*.exe
+*.test
+*.out
+coverage.*
+
+# Env / secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/

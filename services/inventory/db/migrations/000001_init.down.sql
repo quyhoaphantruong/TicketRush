@@ -1,0 +1,4 @@
+DROP TABLE IF EXISTS processed_messages;
+DROP TABLE IF EXISTS outbox;
+DROP TABLE IF EXISTS tickets;
+DROP TABLE IF EXISTS seat_holds;
