@@ -1,0 +1,2 @@
+- [Booking ticket project](booking-ticket-project.md) — rebuilding ticket booking app (Go, K8s, AWS, system design) after data loss
+- [No Claude in commits](no-claude-in-commits.md) — never add Co-Authored-By Claude or "Generated with Claude Code" to commits/PRs
