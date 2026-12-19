@@ -1,0 +1,78 @@
+# Local development infra for TicketRush.
+#
+#   docker compose up -d                          # infra only: postgres + migrations + seed
+#   docker compose --profile app up -d --build    # also build and run the inventory service
+#   docker compose --profile app down             # stop everything (add -v to wipe the data)
+#
+# See services/inventory/README.md for curl examples.
+
+name: ticketrush
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      # Dev-only credentials. Never reuse them outside your machine.
+      POSTGRES_USER: ticketrush
+      POSTGRES_PASSWORD: ticketrush
+      POSTGRES_DB: postgres
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      # Creates one database per service on first start.
+      - ./deploy/local/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ticketrush -d inventory"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # One-shot: applies the inventory schema, then exits.
+  inventory-migrate:
+    image: migrate/migrate:v4.18.1
+    command:
+      - -path=/migrations
+      - -database=postgres://ticketrush:ticketrush@postgres:5432/inventory?sslmode=disable
+      - up
+    volumes:
+      - ./services/inventory/db/migrations:/migrations:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # One-shot: loads Phase 1 test data (1 event, 100 seats). Safe to re-run (ON CONFLICT DO NOTHING).
+  inventory-seed:
+    image: postgres:16-alpine
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/seed.sql"]
+    environment:
+      PGHOST: postgres
+      PGUSER: ticketrush
+      PGPASSWORD: ticketrush
+      PGDATABASE: inventory
+    volumes:
+      - ./services/inventory/db/seed.sql:/seed.sql:ro
+    depends_on:
+      inventory-migrate:
+        condition: service_completed_successfully
+
+  inventory:
+    profiles: ["app"]
+    build: ./services/inventory
+    environment:
+      DATABASE_URL: postgres://ticketrush:ticketrush@postgres:5432/inventory?sslmode=disable
+      PORT: "8080"
+    ports:
+      - "8080:8080"
+    depends_on:
+      inventory-migrate:
+        condition: service_completed_successfully
+      inventory-seed:
+        condition: service_completed_successfully
+
+  # Later phases:
+  # redis:     # seat-map cache, rate limiting
+  # redpanda:  # Kafka-compatible broker for the outbox relay
+
+volumes:
+  pgdata:
