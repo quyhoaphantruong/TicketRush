@@ -4,7 +4,7 @@
 #   docker compose --profile app up -d --build    # also build and run the inventory service
 #   docker compose --profile app down             # stop everything (add -v to wipe the data)
 #
-# See services/inventory/README.md for curl examples.
+# See services/inventory/README.md and services/catalog/README.md for curl examples.
 
 name: ticketrush
 
@@ -70,8 +70,65 @@ services:
       inventory-seed:
         condition: service_completed_successfully
 
+  # Catalog's cache (later also rate limiting). Cache only, so no volume: losing it is fine.
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # One-shot: applies the catalog schema, then exits.
+  catalog-migrate:
+    image: migrate/migrate:v4.18.1
+    command:
+      - -path=/migrations
+      - -database=postgres://ticketrush:ticketrush@postgres:5432/catalog?sslmode=disable
+      - up
+    volumes:
+      - ./services/catalog/db/migrations:/migrations:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # One-shot: the venue, its 100 seats and the event that inventory-seed sells tickets for.
+  catalog-seed:
+    image: postgres:16-alpine
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/seed.sql"]
+    environment:
+      PGHOST: postgres
+      PGUSER: ticketrush
+      PGPASSWORD: ticketrush
+      PGDATABASE: catalog
+    volumes:
+      - ./services/catalog/db/seed.sql:/seed.sql:ro
+    depends_on:
+      catalog-migrate:
+        condition: service_completed_successfully
+
+  catalog:
+    profiles: ["app"]
+    build: ./services/catalog
+    environment:
+      DATABASE_URL: postgres://ticketrush:ticketrush@postgres:5432/catalog?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      CACHE_TTL: 5m
+      PORT: "8080"
+    ports:
+      - "8081:8080"
+    depends_on:
+      catalog-migrate:
+        condition: service_completed_successfully
+      catalog-seed:
+        condition: service_completed_successfully
+      # Not required (the service runs without Redis), but start it first so the cache works.
+      redis:
+        condition: service_started
+
   # Later phases:
-  # redis:     # seat-map cache, rate limiting
   # redpanda:  # Kafka-compatible broker for the outbox relay
 
 volumes:

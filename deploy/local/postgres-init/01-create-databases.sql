@@ -8,3 +8,4 @@
 --   docker compose exec postgres psql -U ticketrush -d postgres -c 'CREATE DATABASE booking'
 
 CREATE DATABASE inventory;
+CREATE DATABASE catalog;
