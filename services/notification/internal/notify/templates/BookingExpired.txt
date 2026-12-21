@@ -1,0 +1,2 @@
+Your booking expired: we didn't get the payment in time, so the seats are free again. You were not charged.
+{{template "details" .}}

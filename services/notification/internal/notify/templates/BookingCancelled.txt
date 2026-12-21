@@ -1,0 +1,6 @@
+Your booking was cancelled.{{with .Reason}} {{.}}{{end}}
+{{if .Paid}}
+You were charged {{.Total}}. A full refund is on its way; we'll email you again when it is done.
+{{else}}
+You were not charged.
+{{end}}{{template "details" .}}

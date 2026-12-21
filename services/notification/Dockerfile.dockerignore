@@ -1,0 +1,16 @@
+# Ignore rules for services/notification/Dockerfile. The build context is the repo root,
+# and BuildKit reads <Dockerfile>.dockerignore before any .dockerignore there.
+# Paths are relative to the repo root.
+#
+# Allow-list: ignore everything, then add back what `go build` needs.
+*
+!pkg/
+!services/notification/go.mod
+!services/notification/go.sum
+!services/notification/cmd/
+!services/notification/internal/
+
+# Tests and the test-only database helper are not part of the binary.
+**/*_test.go
+**/testdata/
+services/notification/internal/testdb/

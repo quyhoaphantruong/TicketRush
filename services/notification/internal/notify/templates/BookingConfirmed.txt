@@ -1,0 +1,2 @@
+Good news: your booking for {{.Seats}} {{if eq .Seats 1}}seat{{else}}seats{{end}} is confirmed. See you at the show!
+{{template "details" .}}

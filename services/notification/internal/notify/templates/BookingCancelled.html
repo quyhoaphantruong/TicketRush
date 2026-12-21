@@ -1,0 +1,2 @@
+{{define "body"}}<p>Your booking was <strong>cancelled</strong>.{{with .Reason}} {{.}}{{end}}</p>
+{{if .Paid}}<p>You were charged {{.Total}}. A full refund is on its way; we'll email you again when it is done.</p>{{else}}<p>You were not charged.</p>{{end}}{{end}}

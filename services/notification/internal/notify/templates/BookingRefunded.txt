@@ -1,0 +1,2 @@
+We refunded {{.Total}} for your cancelled booking. Depending on your bank, it can take a few days to show up.
+{{template "details" .}}
