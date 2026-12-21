@@ -113,11 +113,16 @@ func sortUUIDs(ids []uuid.UUID) {
 	slices.SortFunc(ids, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
 }
 
-// create runs the hold transaction: CreateHold, HoldTickets, outbox, COMMIT.
+// create runs the hold transaction: expire the user's stale hold, CreateHold, HoldTickets,
+// outbox, COMMIT.
 func (s *Service) create(ctx context.Context, in CreateInput, seats []uuid.UUID) (Hold, error) {
 	var h Hold
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := s.q.WithTx(tx)
+
+		if err := expireStaleUserHold(ctx, q, in.UserID, in.EventID); err != nil {
+			return err
+		}
 
 		sh, err := q.CreateHold(ctx, db.CreateHoldParams{
 			UserID:         in.UserID,
@@ -156,6 +161,24 @@ func (s *Service) create(ctx context.Context, in CreateInput, seats []uuid.UUID)
 		return nil
 	})
 	return h, err
+}
+
+// expireStaleUserHold ends this user's ACTIVE hold for the event if its time is over but the
+// sweeper hasn't got to it yet. Without this, CreateHold would fail with ACTIVE_HOLD_EXISTS.
+// It runs in the caller's transaction: if the new hold then fails, the old one stays ACTIVE.
+func expireStaleUserHold(ctx context.Context, q *db.Queries, userID, eventID uuid.UUID) error {
+	old, err := q.ExpireStaleUserHold(ctx, db.ExpireStaleUserHoldParams{UserID: userID, EventID: eventID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("expire stale hold: %w", err)
+	}
+	// Only frees seats still pointing at the old hold, never ones someone else took over.
+	if _, err := q.ReleaseHoldTickets(ctx, uuid.NullUUID{UUID: old.ID, Valid: true}); err != nil {
+		return fmt.Errorf("release stale hold %s: %w", old.ID, err)
+	}
+	return insertHoldExpired(ctx, q, old)
 }
 
 // mapCreateHoldError turns unique violations from CreateHold into domain errors.

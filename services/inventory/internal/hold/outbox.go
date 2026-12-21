@@ -11,7 +11,10 @@ import (
 	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/db"
 )
 
-const eventTypeSeatsHeld = "SeatsHeld"
+const (
+	eventTypeSeatsHeld   = "SeatsHeld"
+	eventTypeHoldExpired = "HoldExpired"
+)
 
 // envelope is the shape of every message this service puts on Kafka.
 // EventID lets consumers skip a message that is delivered twice.
@@ -31,28 +34,51 @@ type seatsHeldPayload struct {
 	ExpiresAt time.Time   `json:"expires_at"`
 }
 
+type holdExpiredPayload struct {
+	HoldID  uuid.UUID   `json:"hold_id"`
+	UserID  uuid.UUID   `json:"user_id"`
+	EventID uuid.UUID   `json:"event_id"`
+	SeatIDs []uuid.UUID `json:"seat_ids"`
+}
+
 // insertSeatsHeld writes the SeatsHeld event in the hold's transaction (transactional outbox):
 // the event exists if and only if the hold commits.
 func insertSeatsHeld(ctx context.Context, q *db.Queries, sh db.SeatHold) error {
+	return insertOutbox(ctx, q, eventTypeSeatsHeld, sh.ID, seatsHeldPayload{
+		HoldID:    sh.ID,
+		UserID:    sh.UserID,
+		EventID:   sh.EventID,
+		SeatIDs:   sh.SeatIds,
+		ExpiresAt: sh.ExpiresAt.UTC(),
+	})
+}
+
+// insertHoldExpired writes the HoldExpired event in the same transaction that expires the hold.
+// The sweeper will use it too, so both paths publish the same shape.
+func insertHoldExpired(ctx context.Context, q *db.Queries, sh db.SeatHold) error {
+	return insertOutbox(ctx, q, eventTypeHoldExpired, sh.ID, holdExpiredPayload{
+		HoldID:  sh.ID,
+		UserID:  sh.UserID,
+		EventID: sh.EventID,
+		SeatIDs: sh.SeatIds,
+	})
+}
+
+// insertOutbox wraps payload in the envelope and adds it to the outbox.
+func insertOutbox(ctx context.Context, q *db.Queries, eventType string, aggregateID uuid.UUID, payload any) error {
 	body, err := json.Marshal(envelope{
 		EventID:     uuid.New(),
-		EventType:   eventTypeSeatsHeld,
-		AggregateID: sh.ID,
+		EventType:   eventType,
+		AggregateID: aggregateID,
 		OccurredAt:  time.Now().UTC(),
-		Payload: seatsHeldPayload{
-			HoldID:    sh.ID,
-			UserID:    sh.UserID,
-			EventID:   sh.EventID,
-			SeatIDs:   sh.SeatIds,
-			ExpiresAt: sh.ExpiresAt.UTC(),
-		},
+		Payload:     payload,
 	})
 	if err != nil {
-		return fmt.Errorf("marshal %s: %w", eventTypeSeatsHeld, err)
+		return fmt.Errorf("marshal %s: %w", eventType, err)
 	}
 	if err := q.InsertOutboxEvent(ctx, db.InsertOutboxEventParams{
-		AggregateID: sh.ID,
-		EventType:   eventTypeSeatsHeld,
+		AggregateID: aggregateID,
+		EventType:   eventType,
 		Payload:     body,
 	}); err != nil {
 		return fmt.Errorf("insert outbox event: %w", err)

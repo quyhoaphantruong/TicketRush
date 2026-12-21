@@ -15,10 +15,11 @@ Owns tickets (one per seat per event) and seat holds. Its job is to make sure no
 
 1. `GetHoldByIdempotencyKey`. If found, return that hold.
 2. `BEGIN`
-3. `CreateHold`. A unique violation means `409 ACTIVE_HOLD_EXISTS`.
-4. `HoldTickets`. Fewer rows than seats means `ROLLBACK`, then `ListUnavailableSeats`.
-5. `InsertOutboxEvent` with `SeatsHeld`.
-6. `COMMIT`
+3. `ExpireStaleUserHold`. If this user's hold for the event is past `expires_at` but the sweeper hasn't run yet, mark it `EXPIRED`, then `ReleaseHoldTickets` and `InsertOutboxEvent` with `HoldExpired`. If the rest fails, this rolls back too.
+4. `CreateHold`. A unique violation means `409 ACTIVE_HOLD_EXISTS`.
+5. `HoldTickets`. Fewer rows than seats means `ROLLBACK`, then `ListUnavailableSeats`.
+6. `InsertOutboxEvent` with `SeatsHeld`.
+7. `COMMIT`
 
 **ConfirmHold (gRPC, after payment)**
 
@@ -57,7 +58,6 @@ Set `TEST_DATABASE_URL` to use a different server.
 
 To regenerate `internal/db` after changing SQL, install [sqlc](https://docs.sqlc.dev) and run `sqlc generate`.
 
-## Known issues (TODO)
+## Notes for later
 
-- **Expired hold blocks the same user until the sweeper runs.** The seats free up when `held_until` passes, but the user's old `seat_holds` row stays `ACTIVE` until the sweeper marks it `EXPIRED`. Until then, the index `seat_holds_one_active_per_user_event` rejects that user's new hold for the same event with `409 ACTIVE_HOLD_EXISTS`.
-  Fix: in the `POST /holds` transaction, first expire the user's own stale hold for this event (`status='ACTIVE' AND expires_at < now()`), release its tickets, write `HoldExpired` to the outbox, then create the new hold. Add a test: hold, backdate `expires_at`, the same user holds again → 201.
+- **A late payment can arrive for a hold that is already `EXPIRED`.** A user who starts a new hold after their old one's `expires_at` ends the old hold straight away, without waiting for the 2-minute grace period. When ConfirmHold is built, it must handle `FinishHold` returning 0 rows for such a hold: confirm if `ConfirmTickets` still gets every seat, otherwise answer `SEATS_LOST` so the booking is refunded.

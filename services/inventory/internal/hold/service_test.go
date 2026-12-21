@@ -528,3 +528,106 @@ func TestCreate_Totals(t *testing.T) {
 	}
 }
 
+
+// ---------- 10. the user's own expired hold, before the sweeper has run ----------
+
+// expireHold backdates a hold to "its 10 minutes just ended": expires_at has passed, but
+// held_until (expires_at + 2 minutes grace) has not, and the row is still ACTIVE because the
+// sweeper hasn't run. Without the fix, this user's next hold fails with ACTIVE_HOLD_EXISTS.
+func expireHold(t *testing.T, pool *pgxpool.Pool, holdID uuid.UUID) {
+	t.Helper()
+	if _, err := pool.Exec(context.Background(),
+		`UPDATE seat_holds SET expires_at = now() - interval '1 second' WHERE id = $1`, holdID); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func holdStatus(t *testing.T, pool *pgxpool.Pool, holdID uuid.UUID) string {
+	t.Helper()
+	var s string
+	if err := pool.QueryRow(context.Background(),
+		`SELECT status FROM seat_holds WHERE id = $1`, holdID).Scan(&s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func holdExpiredEvents(t *testing.T, pool *pgxpool.Pool, holdID uuid.UUID) int {
+	t.Helper()
+	return countRows(t, pool,
+		`SELECT count(*) FROM outbox WHERE aggregate_id = $1 AND event_type = 'HoldExpired'`, holdID)
+}
+
+func TestCreate_OwnExpiredHoldSameSeats(t *testing.T) {
+	pool := testdb.Pool(t)
+	svc := hold.NewService(pool)
+	eventID, seats := testdb.SeedEvent(t, pool, 2, 5000)
+	user := uuid.New()
+
+	old := mustCreate(t, svc, hold.CreateInput{UserID: user, EventID: eventID, SeatIDs: seats, IdempotencyKey: newKey()})
+	expireHold(t, pool, old.ID)
+
+	// The seats are still HELD by the old hold (grace period), but they are the user's own.
+	h := mustCreate(t, svc, hold.CreateInput{UserID: user, EventID: eventID, SeatIDs: seats, IdempotencyKey: newKey()})
+	if h.ID == old.ID {
+		t.Fatal("got the old hold back")
+	}
+	if s := holdStatus(t, pool, old.ID); s != "EXPIRED" {
+		t.Errorf("old hold = %s, want EXPIRED", s)
+	}
+	for _, s := range seats {
+		if tk := getTicket(t, pool, eventID, s); tk.Status != "HELD" || tk.HoldID == nil || *tk.HoldID != h.ID {
+			t.Errorf("seat %s = %s hold_id=%v, want HELD by the new hold %s", s, tk.Status, tk.HoldID, h.ID)
+		}
+	}
+	if n := holdExpiredEvents(t, pool, old.ID); n != 1 {
+		t.Errorf("%d HoldExpired outbox rows for the old hold, want 1", n)
+	}
+}
+
+func TestCreate_OwnExpiredHoldOtherSeats(t *testing.T) {
+	pool := testdb.Pool(t)
+	svc := hold.NewService(pool)
+	eventID, seats := testdb.SeedEvent(t, pool, 2, 5000)
+	user := uuid.New()
+
+	old := mustCreate(t, svc, hold.CreateInput{UserID: user, EventID: eventID, SeatIDs: seats[:1], IdempotencyKey: newKey()})
+	expireHold(t, pool, old.ID)
+
+	mustCreate(t, svc, hold.CreateInput{UserID: user, EventID: eventID, SeatIDs: seats[1:], IdempotencyKey: newKey()})
+	if tk := getTicket(t, pool, eventID, seats[0]); tk.Status != "AVAILABLE" || tk.HoldID != nil {
+		t.Errorf("old seat = %s hold_id=%v, want AVAILABLE with no hold", tk.Status, tk.HoldID)
+	}
+	if s := holdStatus(t, pool, old.ID); s != "EXPIRED" {
+		t.Errorf("old hold = %s, want EXPIRED", s)
+	}
+}
+
+func TestCreate_OwnExpiredHoldKeptWhenNewHoldFails(t *testing.T) {
+	pool := testdb.Pool(t)
+	svc := hold.NewService(pool)
+	eventID, seats := testdb.SeedEvent(t, pool, 2, 5000)
+	user := uuid.New()
+
+	old := mustCreate(t, svc, hold.CreateInput{UserID: user, EventID: eventID, SeatIDs: seats[:1], IdempotencyKey: newKey()})
+	mustCreate(t, svc, hold.CreateInput{UserID: uuid.New(), EventID: eventID, SeatIDs: seats[1:], IdempotencyKey: newKey()})
+	expireHold(t, pool, old.ID)
+
+	// The new hold asks for a seat someone else holds, so the whole transaction rolls back,
+	// including the expiry of the old hold: the sweeper will still handle it.
+	_, err := svc.Create(context.Background(), hold.CreateInput{
+		UserID: user, EventID: eventID, SeatIDs: seats[1:], IdempotencyKey: newKey(),
+	})
+	if _, ok := seatTaken(err); !ok {
+		t.Fatalf("err = %v, want SeatTakenError", err)
+	}
+	if s := holdStatus(t, pool, old.ID); s != "ACTIVE" {
+		t.Errorf("old hold = %s, want ACTIVE (rolled back)", s)
+	}
+	if tk := getTicket(t, pool, eventID, seats[0]); tk.Status != "HELD" || tk.HoldID == nil || *tk.HoldID != old.ID {
+		t.Errorf("old seat = %s hold_id=%v, want still HELD by %s", tk.Status, tk.HoldID, old.ID)
+	}
+	if n := holdExpiredEvents(t, pool, old.ID); n != 0 {
+		t.Errorf("%d HoldExpired outbox rows, want 0", n)
+	}
+}
