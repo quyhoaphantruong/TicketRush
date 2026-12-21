@@ -1,0 +1,34 @@
+# Keep the build context to what `go build` needs: go.mod, go.sum, cmd/, internal/.
+# A smaller context builds faster and can't leak local files into the image.
+
+# Docs and tooling config
+*.md
+sqlc.yaml
+Dockerfile
+.dockerignore
+
+# SQL: migrations run as a separate job, queries are already generated into
+# internal/db, and the seed is for local dev only.
+db/
+
+# Tests and their temp dirs (embedded Postgres data, coverage, etc.)
+**/*_test.go
+**/testdata/
+**/tmp/
+*.out
+coverage*
+
+# VCS, editors, OS, local env
+.git
+.gitignore
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
+.env
+.env.*
+
+# Local build output
+bin/
+out/
