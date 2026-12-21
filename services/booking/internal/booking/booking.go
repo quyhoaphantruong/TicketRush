@@ -130,7 +130,8 @@ const (
 )
 
 // Payments is the payment service's internal API, keyed by booking ID: a second call
-// returns the first result. In Phase 1 fakepayment implements it in memory.
+// returns the first result. paymentclient implements it over connect/gRPC; fakepayment
+// implements it in memory for local development (DEV_FAKE_PAYMENTS=true).
 type Payments interface {
 	CreatePayment(ctx context.Context, bookingID uuid.UUID, amountCents int64, currency string) (clientSecret string, err error)
 	CancelPayment(ctx context.Context, bookingID uuid.UUID) (CancelResult, error)

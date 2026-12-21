@@ -1,10 +1,10 @@
-// Package fakepayment is a FAKE payment service for Phase 1: an in-memory stand-in for
-// the payment service's internal API (booking.Payments), so the saga can run end to end
-// before payment, Stripe and Kafka exist.
+// Package fakepayment is a FAKE payment service: an in-memory stand-in for the payment
+// service's internal API (booking.Payments), so the saga can run end to end without the
+// payment service or a Stripe account.
 //
-// It is replaced by the real payment service (gRPC client) in Phase 2. It keeps state in
-// memory only: a restart forgets every payment, and each pod has its own. Never use it
-// outside local development and tests.
+// The real one is internal/paymentclient. main uses this fake only when
+// DEV_FAKE_PAYMENTS=true. It keeps state in memory only: a restart forgets every payment,
+// and each pod has its own. Never use it outside local development and tests.
 //
 // Nobody pays through it on their own: call Pay (the dev endpoint POST /dev/bookings/{id}/pay
 // does) to play the part of a successful Stripe payment.
@@ -92,7 +92,7 @@ func (p *Payments) CancelPayment(_ context.Context, bookingID uuid.UUID) (bookin
 }
 
 // RefundPayment refunds at once. The real service only starts the refund and sends
-// PaymentRefunded later; nothing sends that event in Phase 1, so bookings stay CANCELLED.
+// PaymentRefunded later; the fake sends nothing, so bookings stay CANCELLED.
 func (p *Payments) RefundPayment(_ context.Context, bookingID uuid.UUID) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()

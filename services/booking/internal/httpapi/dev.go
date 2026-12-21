@@ -9,9 +9,8 @@ import (
 	"github.com/quyhoaphantruong/TicketRush/services/booking/internal/fakepayment"
 )
 
-// devHandler is DEV ONLY. It stands in for Stripe + the payment service in Phase 1, so the
-// purchase can be driven by hand. It exists only when DEV_FAKE_PAYMENTS=true, and goes
-// away with the fake payments in Phase 2.
+// devHandler is DEV ONLY. With fake payments it stands in for Stripe + the payment service,
+// so the purchase can be driven by hand. It exists only when DEV_FAKE_PAYMENTS=true.
 type devHandler struct {
 	bookings Bookings
 	payer    FakePayer
@@ -19,7 +18,7 @@ type devHandler struct {
 }
 
 // pay handles POST /dev/bookings/{id}/pay: mark the fake payment paid, then run the
-// saga's PaymentSucceeded step (what the payment.events consumer does in Phase 2).
+// saga's PaymentSucceeded step (what the payment.events consumer does for real payments).
 // 200 with the booking, the same body as GET /api/v1/bookings/{id}.
 func (d *devHandler) pay(w http.ResponseWriter, r *http.Request) {
 	user, id, ok := userAndBooking(w, r)

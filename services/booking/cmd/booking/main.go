@@ -1,8 +1,10 @@
 // Command booking runs the booking service: the public REST API (PORT, default 8080) and
-// the saga's re-driver. It calls inventory's internal API at INVENTORY_URL.
+// the saga's re-driver. It calls inventory's internal API at INVENTORY_URL and payment's at
+// PAYMENT_URL.
 //
-// Phase 1 has no payment service: payments are faked in memory (internal/fakepayment).
-// DEV_FAKE_PAYMENTS=true also adds POST /dev/bookings/{id}/pay to play a successful payment.
+// DEV_FAKE_PAYMENTS=true (local development only) replaces the payment service with
+// in-memory FAKE payments (internal/fakepayment) and adds POST /dev/bookings/{id}/pay to
+// play a successful payment. PAYMENT_URL is then not used.
 package main
 
 import (
@@ -26,6 +28,7 @@ import (
 	"github.com/quyhoaphantruong/TicketRush/services/booking/internal/fakepayment"
 	"github.com/quyhoaphantruong/TicketRush/services/booking/internal/httpapi"
 	"github.com/quyhoaphantruong/TicketRush/services/booking/internal/inventoryclient"
+	"github.com/quyhoaphantruong/TicketRush/services/booking/internal/paymentclient"
 	"github.com/quyhoaphantruong/TicketRush/services/booking/internal/redriver"
 )
 
@@ -55,6 +58,10 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	devPayments := os.Getenv("DEV_FAKE_PAYMENTS") == "true"
+	paymentURL := os.Getenv("PAYMENT_URL")
+	if paymentURL == "" && !devPayments {
+		return errors.New("PAYMENT_URL is required, e.g. http://payment:9090 (or DEV_FAKE_PAYMENTS=true for fake local payments)")
+	}
 
 	// Cancelled on SIGINT/SIGTERM (Kubernetes sends SIGTERM before killing the pod).
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -69,9 +76,19 @@ func run(log *slog.Logger) error {
 		return err
 	}
 
-	// Phase 1: payments are FAKE and in memory. Phase 2 swaps in the payment service's client.
-	payments := fakepayment.New()
-	log.Warn("using FAKE in-memory payments (Phase 1); replaced by the payment service in Phase 2")
+	// The payment service, or (DEV ONLY) fake in-memory payments plus the dev pay endpoint.
+	var payments booking.Payments
+	var devPay httpapi.FakePayer
+	if devPayments {
+		fake := fakepayment.New()
+		payments, devPay = fake, fake
+		log.Warn("DEV_FAKE_PAYMENTS=true: payments are FAKE and in memory, and POST /dev/bookings/{id}/pay is enabled. Never turn this on outside local development.")
+		if paymentURL != "" {
+			log.Warn("PAYMENT_URL is ignored while DEV_FAKE_PAYMENTS=true", "payment_url", paymentURL)
+		}
+	} else {
+		payments = paymentclient.New(paymentURL)
+	}
 	bookings := booking.NewService(pool, inventoryclient.New(inventoryURL), payments, log.With("component", "saga"))
 
 	// Background workers stop when workCtx is cancelled. The deferred Wait runs before
@@ -105,12 +122,6 @@ func run(log *slog.Logger) error {
 		closeKafka = closeBus
 	} else {
 		log.Warn("KAFKA_BROKERS is empty: outbox events are not sent and payment/inventory events are not read")
-	}
-
-	var devPay httpapi.FakePayer
-	if devPayments {
-		log.Warn("DEV_FAKE_PAYMENTS=true: POST /dev/bookings/{id}/pay is enabled. Never turn this on outside local development.")
-		devPay = payments
 	}
 
 	srv := &http.Server{
