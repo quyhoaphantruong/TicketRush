@@ -20,7 +20,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/quyhoaphantruong/TicketRush/pkg/eventbus"
 	"github.com/quyhoaphantruong/TicketRush/services/booking/internal/booking"
+	"github.com/quyhoaphantruong/TicketRush/services/booking/internal/eventsin"
 	"github.com/quyhoaphantruong/TicketRush/services/booking/internal/fakepayment"
 	"github.com/quyhoaphantruong/TicketRush/services/booking/internal/httpapi"
 	"github.com/quyhoaphantruong/TicketRush/services/booking/internal/inventoryclient"
@@ -76,14 +78,34 @@ func run(log *slog.Logger) error {
 	// pool.Close, so a pass in progress has rolled back before the pool goes away.
 	workCtx, stopWork := context.WithCancel(ctx)
 	var workers sync.WaitGroup
+	// Defers run last-in first-out: stop the workers, wait for them, then close the Kafka
+	// clients they were using.
+	closeKafka := func() {}
+	defer func() { closeKafka() }()
 	defer workers.Wait()
 	defer stopWork()
 
 	rd := redriver.New(bookings, redriveCfg, log.With("component", "redriver"))
 	workers.Go(func() { rd.Run(workCtx) })
 
-	// TODO(Phase 2): start the outbox relay and the payment.events / inventory.events
-	// consumers (booking.Service.HandleEvent).
+	// Kafka (docs/adr/kafka.md): send our outbox to booking.events, and read payment and
+	// inventory events into the saga (HandleEvent). Off when KAFKA_BROKERS is empty; the
+	// re-driver still finishes every booking then, only more slowly.
+	if brokers := eventbus.BrokersFromEnv(); len(brokers) > 0 {
+		closeBus, err := eventbus.Start(workCtx, &workers, pool, eventbus.Config{
+			Brokers: brokers,
+			Group:   "booking",
+			Produce: "booking.events",
+			Consume: []string{"payment.events", "inventory.events"},
+			Handler: eventsin.Handler(bookings),
+		}, log)
+		if err != nil {
+			return err
+		}
+		closeKafka = closeBus
+	} else {
+		log.Warn("KAFKA_BROKERS is empty: outbox events are not sent and payment/inventory events are not read")
+	}
 
 	var devPay httpapi.FakePayer
 	if devPayments {

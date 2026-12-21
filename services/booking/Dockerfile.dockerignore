@@ -8,6 +8,7 @@
 !api/go.mod
 !api/go.sum
 !api/gen/
+!pkg/
 !services/booking/go.mod
 !services/booking/go.sum
 !services/booking/cmd/

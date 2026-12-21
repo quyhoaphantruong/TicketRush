@@ -16,11 +16,13 @@ WORKDIR /src/services/booking
 # The cache mounts keep downloaded modules and compiled packages between builds
 # on this machine, without storing them in the image.
 COPY api/go.mod api/go.sum /src/api/
+COPY pkg/go.mod pkg/go.sum /src/pkg/
 COPY services/booking/go.mod services/booking/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 
 COPY api/gen/ /src/api/gen/
+COPY pkg/ /src/pkg/
 COPY services/booking/cmd/ ./cmd/
 COPY services/booking/internal/ ./internal/
 
