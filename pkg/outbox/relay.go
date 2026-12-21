@@ -24,6 +24,9 @@ type Config struct {
 	Interval  time.Duration // how often to look for new rows; default 500ms
 	BatchSize int           // rows per transaction; default 100
 	Retention time.Duration // published rows older than this are deleted; default 24h
+	// ProduceTimeout bounds how long one batch waits for Kafka; default 10s. While it waits,
+	// the batch's transaction is open, so a Kafka outage must not keep it open for long.
+	ProduceTimeout time.Duration
 }
 
 // Relay moves outbox rows to Kafka.
@@ -47,6 +50,9 @@ func New(pool *pgxpool.Pool, client *kgo.Client, cfg Config, log *slog.Logger) (
 	}
 	if cfg.Retention <= 0 {
 		cfg.Retention = 24 * time.Hour
+	}
+	if cfg.ProduceTimeout <= 0 {
+		cfg.ProduceTimeout = 10 * time.Second
 	}
 	return &Relay{pool: pool, client: client, cfg: cfg, log: log.With("component", "outbox-relay", "topic", cfg.Topic)}, nil
 }
@@ -141,7 +147,11 @@ func (r *Relay) PublishBatch(ctx context.Context) (int, error) {
 		}
 		// The producer keeps records with the same key in order (one partition, idempotent
 		// producer), so a booking's events arrive in the order they were written.
-		if err := r.client.ProduceSync(ctx, records...).FirstErr(); err != nil {
+		// If Kafka doesn't answer in time, roll back and try again next tick. A record that
+		// still gets through later is sent again then: consumers dedupe.
+		produceCtx, cancel := context.WithTimeout(ctx, r.cfg.ProduceTimeout)
+		defer cancel()
+		if err := r.client.ProduceSync(produceCtx, records...).FirstErr(); err != nil {
 			return fmt.Errorf("produce: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `UPDATE outbox SET published_at = now() WHERE id = ANY($1)`, ids); err != nil {

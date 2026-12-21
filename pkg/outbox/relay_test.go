@@ -237,16 +237,21 @@ func TestPublish_ConcurrentRelaysSendEachRowOnce(t *testing.T) {
 }
 
 // If Kafka doesn't acknowledge, the transaction rolls back and the rows stay for next time.
+// The client here has franz-go's defaults (retry forever): the relay's own ProduceTimeout is
+// what stops the batch, so its transaction doesn't stay open for the whole outage.
 func TestPublish_KafkaDownKeepsRows(t *testing.T) {
 	reset(t)
 	c := cluster(t)
-	cl := client(t, c, kgo.RecordDeliveryTimeout(time.Second), kgo.RecordRetries(1))
-	r, _ := outbox.New(pool, cl, outbox.Config{Topic: topic}, quiet())
+	r, _ := outbox.New(pool, client(t, c), outbox.Config{Topic: topic, ProduceTimeout: time.Second}, quiet())
 	insert(t, uuid.New(), 3)
 	c.Close()
 
+	start := time.Now()
 	if _, err := r.Drain(context.Background()); err == nil {
 		t.Fatal("Drain succeeded with Kafka down")
+	}
+	if took := time.Since(start); took > 5*time.Second {
+		t.Errorf("Drain took %v with Kafka down, want about the 1s ProduceTimeout", took)
 	}
 	if u := unpublished(t); u != 3 {
 		t.Errorf("%d unpublished rows, want all 3 kept", u)
