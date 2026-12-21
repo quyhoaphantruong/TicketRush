@@ -66,7 +66,10 @@ stateDiagram-v2
 | User cancel, paid | `CONFIRMED` | Release seats, `RefundPayment` | `CANCELLED` |
 | `PaymentRefunded` | `CANCELLED` | Nothing else | `REFUNDED` |
 
-"Release seats" means writing `BookingCancelled` to booking's outbox. Inventory reads it and frees the tickets. (The internal-calls table has no `ReleaseHold` call. We could add one later if we want the release to be synchronous; for now the event is enough, because inventory's sweeper also frees unpaid seats at 12 minutes.)
+"Release seats" depends on whether the seats were booked:
+
+- **Not paid yet** (the hold is still `ACTIVE`): booking calls inventory's `ReleaseHold(hold_id, user_id)`, a sync call that is safe to repeat. The seats are free at once. If the call fails, the re-driver tries again; inventory's sweeper frees the seats at 12 minutes anyway.
+- **Paid** (the hold is `CONFIRMED`, the seats are `BOOKED`): `ReleaseHold` refuses a confirmed hold on purpose. Booking writes `BookingCancelled` to its outbox instead, and inventory frees the tickets with `ReleaseBookedTickets` when it reads the event. This comes with refunds in Phase 2.
 
 ### Commands vs events
 
@@ -80,7 +83,7 @@ Retries and Kafka's at-least-once delivery mean every step can run twice. So:
 - `POST /bookings` uses the `Idempotency-Key`. Same key → same booking, no second payment.
 - `CreatePayment`, `CancelPayment`, `RefundPayment` are keyed by `booking_id`. A second call returns the first result.
 - `ConfirmHold(hold_id, booking_id)` on an already confirmed hold returns `CONFIRMED` again.
-- Releasing seats twice (`BookingCancelled` read twice, `DELETE /holds` twice) changes nothing the second time.
+- Releasing seats twice (`ReleaseHold` or `DELETE /holds` twice, `BookingCancelled` read twice) changes nothing the second time.
 - Booking's consumer saves each `event_id` in `processed_messages` and skips ones it has seen.
 - Every status change is a compare-and-set: `UPDATE booking SET status = $new WHERE id = $id AND status = $expected`. If 0 rows change, someone else already moved it. Do nothing.
 
@@ -107,7 +110,7 @@ Inventory only learns that a hold belongs to a booking at `ConfirmHold`. Before 
 
 How the saga closes it:
 
-- Inventory publishes `HoldReleased` (new, to add next to `HoldExpired`) when a hold is deleted.
+- Inventory already publishes `HoldReleased` when a hold is deleted, next to `HoldExpired`.
 - Booking reads `HoldReleased` / `HoldExpired`. For a `PENDING_PAYMENT` booking it calls `CancelPayment`: `CANCELLED` → booking `CANCELLED`; `ALREADY_PAID` → `ConfirmHold`, which confirms if the seats are still free, or gives `SEATS_LOST` → refund.
 - Even without that event, `ConfirmHold` is the final check, so a seat is never sold twice. The event just ends the booking sooner.
 
@@ -130,5 +133,5 @@ How the saga closes it:
 1. Booking service: tables `booking`, `booking_item`, `outbox`, `processed_messages`; `POST /bookings`, `GET`, cancel.
 2. gRPC: inventory `GetHold`, `ConfirmHold`; payment `CreatePayment`, `CancelPayment`, `RefundPayment`.
 3. Outbox relay to Kafka, and the booking consumer for `payment.events` and `inventory.events`.
-4. Inventory: consume `BookingCancelled` to free seats; publish `HoldReleased`.
+4. Inventory: consume `BookingCancelled` to free the seats of a paid booking (`ReleaseBookedTickets`).
 5. The re-driver goroutine, and the exit test: kill payment, then check every booking ends in a final state.
