@@ -1,18 +1,28 @@
+# Build from the repo root, not this folder: the service imports the shared
+# api/ module (replace ../../api in go.mod), which lives outside it.
+#
+#   docker build -f services/inventory/Dockerfile .
+#
+# Dockerfile.dockerignore next to this file keeps the context to what is needed.
+
 # ---- Build stage ----------------------------------------------------------
 FROM golang:1.27.5-alpine AS build
 
-WORKDIR /src
+# Same layout as the repo, so ../../api resolves to /src/api.
+WORKDIR /src/services/inventory
 
 # Copy only go.mod/go.sum first: this layer (the dependency download) is reused
 # from cache until the dependencies change, not on every code change.
 # The cache mounts keep downloaded modules and compiled packages between builds
 # on this machine, without storing them in the image.
-COPY go.mod go.sum ./
+COPY api/go.mod api/go.sum /src/api/
+COPY services/inventory/go.mod services/inventory/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 
-COPY cmd/ ./cmd/
-COPY internal/ ./internal/
+COPY api/gen/ /src/api/gen/
+COPY services/inventory/cmd/ ./cmd/
+COPY services/inventory/internal/ ./internal/
 
 # CGO_ENABLED=0 gives a fully static binary that needs no libc (required for
 # distroless/static). -trimpath drops local paths from the binary; -s -w drop
@@ -31,7 +41,8 @@ COPY --from=build /out/inventory /inventory
 
 USER nonroot:nonroot
 
-EXPOSE 8080
+# 8080: public REST API. 9090: internal connect/gRPC API, for the booking service only.
+EXPOSE 8080 9090
 
 # No HEALTHCHECK: distroless has no shell or curl to run one. Kubernetes
 # liveness/readiness probes call GET /healthz instead.

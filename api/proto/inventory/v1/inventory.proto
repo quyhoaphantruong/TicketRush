@@ -1,0 +1,93 @@
+syntax = "proto3";
+
+package inventory.v1;
+
+import "google/protobuf/timestamp.proto";
+
+// InventoryService is the inventory service's internal API. Only the booking service
+// calls it, on the internal port (9090), never through the gateway.
+//
+// IDs are UUID strings. A malformed ID is INVALID_ARGUMENT.
+// Every call is safe to retry.
+service InventoryService {
+  // GetHold returns a hold so booking can create a booking from it.
+  // The caller checks the owner, status and expiry.
+  // NOT_FOUND: no such hold.
+  rpc GetHold(GetHoldRequest) returns (GetHoldResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // ConfirmHold books every seat of the hold for a booking, after its payment succeeded.
+  // A late payment still books seats that are free (or still held by this hold).
+  // SEATS_LOST is a normal answer, not an error: nothing was booked, refund the payment.
+  // Calling it again with the same booking returns CONFIRMED and changes nothing.
+  // NOT_FOUND: no such hold.
+  rpc ConfirmHold(ConfirmHoldRequest) returns (ConfirmHoldResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+
+  // ReleaseHold gives a hold up early, for example when the user cancels an unpaid booking.
+  // A hold that is already RELEASED or EXPIRED succeeds and changes nothing.
+  // NOT_FOUND: no such hold, or it belongs to another user.
+  // FAILED_PRECONDITION: the hold is CONFIRMED (already booked).
+  rpc ReleaseHold(ReleaseHoldRequest) returns (ReleaseHoldResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+}
+
+enum HoldStatus {
+  HOLD_STATUS_UNSPECIFIED = 0;
+  HOLD_STATUS_ACTIVE = 1;
+  HOLD_STATUS_CONFIRMED = 2;
+  HOLD_STATUS_RELEASED = 3;
+  HOLD_STATUS_EXPIRED = 4;
+}
+
+message GetHoldRequest {
+  string hold_id = 1;
+}
+
+message GetHoldResponse {
+  string hold_id = 1;
+  // The user who owns the hold.
+  string user_id = 2;
+  string event_id = 3;
+  HoldStatus status = 4;
+  // When the user's 10 minutes end. Seats stay reserved for 2 more minutes after this.
+  google.protobuf.Timestamp expires_at = 5;
+  // ISO 4217, e.g. "USD".
+  string currency = 6;
+  int64 total_cents = 7;
+  // Sorted by seat_id.
+  repeated Seat seats = 8;
+}
+
+message Seat {
+  string seat_id = 1;
+  int64 price_cents = 2;
+}
+
+message ConfirmHoldRequest {
+  string hold_id = 1;
+  string booking_id = 2;
+}
+
+enum ConfirmHoldResult {
+  CONFIRM_HOLD_RESULT_UNSPECIFIED = 0;
+  // Every seat is now BOOKED for this booking.
+  CONFIRM_HOLD_RESULT_CONFIRMED = 1;
+  // Some seat belongs to someone else. Nothing was booked.
+  CONFIRM_HOLD_RESULT_SEATS_LOST = 2;
+}
+
+message ConfirmHoldResponse {
+  ConfirmHoldResult result = 1;
+}
+
+message ReleaseHoldRequest {
+  string hold_id = 1;
+  // Must be the hold's owner.
+  string user_id = 2;
+}
+
+message ReleaseHoldResponse {}

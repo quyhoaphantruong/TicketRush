@@ -1,4 +1,5 @@
-// Command inventory runs the inventory service's HTTP API.
+// Command inventory runs the inventory service: the public REST API (PORT, default 8080),
+// the internal connect/gRPC API for booking (INTERNAL_PORT, default 9090) and the hold sweeper.
 package main
 
 import (
@@ -17,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/availability"
+	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/grpcapi"
 	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/hold"
 	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/httpapi"
 	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/sweeper"
@@ -38,6 +40,10 @@ func run(log *slog.Logger) error {
 	port := os.Getenv("PORT")
 	if port == "" {
 		port = "8080"
+	}
+	internalPort := os.Getenv("INTERNAL_PORT")
+	if internalPort == "" {
+		internalPort = "9090"
 	}
 	sweepCfg, err := sweeperConfig()
 	if err != nil {
@@ -71,7 +77,7 @@ func run(log *slog.Logger) error {
 
 	// TODO: start the outbox relay.
 
-	srv := &http.Server{
+	public := &http.Server{
 		Addr:              ":" + port,
 		Handler:           httpapi.NewRouter(holds, availability.NewService(pool), log),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -80,23 +86,51 @@ func run(log *slog.Logger) error {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	errCh := make(chan error, 1)
-	go func() {
-		log.Info("listening", "addr", srv.Addr)
-		errCh <- srv.ListenAndServe()
-	}()
+	// The internal API (booking -> inventory) gets its own port, so it can never be
+	// reached through the gateway's route to the public one. Unencrypted HTTP/2 (h2c) is
+	// what gRPC clients speak inside the cluster; HTTP/1.1 stays on for Connect and curl.
+	protocols := new(http.Protocols)
+	protocols.SetHTTP1(true)
+	protocols.SetUnencryptedHTTP2(true)
+	internal := &http.Server{
+		Addr:              ":" + internalPort,
+		Handler:           grpcapi.NewHandler(holds, log.With("component", "grpcapi")),
+		Protocols:         protocols,
+		ReadHeaderTimeout: 5 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 
+	servers := []*http.Server{public, internal}
+	errCh := make(chan error, len(servers))
+	for _, srv := range servers {
+		go func() {
+			log.Info("listening", "addr", srv.Addr)
+			errCh <- srv.ListenAndServe()
+		}()
+	}
+
+	var runErr error
 	select {
-	case err := <-errCh:
-		return err
+	case runErr = <-errCh: // a server failed to start or crashed: stop the rest too
 	case <-ctx.Done():
 	}
 
 	log.Info("shutting down")
+	stopWork()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	// Stops accepting new requests and waits for in-flight ones to finish.
-	return srv.Shutdown(shutdownCtx)
+	// Each Shutdown stops accepting new requests and waits for in-flight ones to finish.
+	var wg sync.WaitGroup
+	shutdownErrs := make([]error, len(servers))
+	for i, srv := range servers {
+		wg.Go(func() {
+			if err := srv.Shutdown(shutdownCtx); err != nil {
+				shutdownErrs[i] = fmt.Errorf("shut down %s: %w", srv.Addr, err)
+			}
+		})
+	}
+	wg.Wait()
+	return errors.Join(append([]error{runErr}, shutdownErrs...)...)
 }
 
 // sweeperConfig reads SWEEP_INTERVAL (a Go duration, e.g. "5s") and SWEEP_BATCH_SIZE.
