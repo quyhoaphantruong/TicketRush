@@ -23,13 +23,30 @@ services:
       - "5432:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
-      # Creates one database per service on first start.
+      # Creates one database per service on first start (postgres-databases does it later).
       - ./deploy/local/postgres-init:/docker-entrypoint-initdb.d:ro
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ticketrush -d inventory"]
+      test: ["CMD-SHELL", "pg_isready -U ticketrush -d postgres"]
       interval: 2s
       timeout: 3s
       retries: 30
+
+  # One-shot, on every `up`: creates the services' databases that are missing. The postgres
+  # image runs the same file only when the volume is new, so without this job a database
+  # added later never reaches an existing volume. Every *-migrate job waits for it.
+  postgres-databases:
+    image: postgres:16-alpine
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/init/01-create-databases.sql"]
+    environment:
+      PGHOST: postgres
+      PGUSER: ticketrush
+      PGPASSWORD: ticketrush
+      PGDATABASE: postgres
+    volumes:
+      - ./deploy/local/postgres-init:/init:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
 
   # One-shot: applies the inventory schema, then exits.
   inventory-migrate:
@@ -41,8 +58,8 @@ services:
     volumes:
       - ./services/inventory/db/migrations:/migrations:ro
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres-databases:
+        condition: service_completed_successfully
 
   # One-shot: loads Phase 1 test data (1 event, 100 seats). Safe to re-run (ON CONFLICT DO NOTHING).
   inventory-seed:
@@ -103,8 +120,8 @@ services:
     volumes:
       - ./services/catalog/db/migrations:/migrations:ro
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres-databases:
+        condition: service_completed_successfully
 
   # One-shot: the venue, its 100 seats and the event that inventory-seed sells tickets for.
   catalog-seed:
@@ -150,8 +167,8 @@ services:
     volumes:
       - ./services/booking/db/migrations:/migrations:ro
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres-databases:
+        condition: service_completed_successfully
 
   booking:
     profiles: ["app"]
@@ -196,8 +213,8 @@ services:
     volumes:
       - ./services/payment/db/migrations:/migrations:ro
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres-databases:
+        condition: service_completed_successfully
 
   payment:
     profiles: ["app"]
@@ -306,8 +323,8 @@ services:
     volumes:
       - ./services/notification/db/migrations:/migrations:ro
     depends_on:
-      postgres:
-        condition: service_healthy
+      postgres-databases:
+        condition: service_completed_successfully
 
   notification:
     profiles: ["app"]
