@@ -225,11 +225,24 @@ Errors: `409 EVENT_STARTED`, `409 NOT_CANCELLABLE` (the booking has expired)
 
 ### POST /webhooks/stripe
 
+Stripe calls this; no client does. Full path: `POST /api/v1/webhooks/stripe` on the payment service. Locally `stripe listen` (the `stripe-cli` compose service) forwards test-mode events to it.
+
 1. Check the `Stripe-Signature` header against our webhook secret. If it doesn't match, return `400`. Without this check, anyone could send a fake "paid" message.
-2. In one transaction: save the Stripe event ID in `Processed_Message`, update the payment, and write the event to `Outbox`.
+2. In one transaction: save the Stripe event ID in `processed_messages`, update the payment (or refund), and write the event to `outbox`.
 3. Return `200`.
 
-If the event ID is already saved, return `200` and do nothing. Any error would make Stripe send it again.
+If the event ID is already saved, return `200` and do nothing. Any other error returns `500`, and Stripe sends the event again later (it retries for days), which is safe for the same reason.
+
+| Stripe event | Payment does | Event on `payment.events` |
+|---|---|---|
+| `payment_intent.succeeded` | Payment `SUCCEEDED` (once) | `PaymentSucceeded` |
+| `payment_intent.payment_failed` | Payment `FAILED` (once) | `PaymentFailed` |
+| `payment_intent.canceled` | Payment `CANCELLED` | none (booking cancelled it itself) |
+| `refund.created`, `refund.updated` (`charge.refund.updated` in older API versions) | When the refund has succeeded: refund and payment `REFUNDED` (once) | `PaymentRefunded` |
+| `refund.failed` | Refund marked failed, for a person to look at | none |
+| anything else | Nothing | none |
+
+`PaymentSucceeded` can also come from `CancelPayment`: if Stripe says the intent was already paid, the payment is marked `SUCCEEDED` there and the event is written once, whichever path sees it first.
 
 ## Internal calls (gRPC)
 
@@ -245,13 +258,84 @@ All of these have a timeout and are safe to retry.
 
 ## Events (Kafka)
 
-| Topic | Events | Read by |
-|---|---|---|
-| `inventory.events` | `SeatsHeld`, `SeatsBooked`, `HoldExpired`, `HoldReleased` | catalog, booking |
-| `payment.events` | `PaymentSucceeded`, `PaymentFailed`, `PaymentRefunded` | booking |
-| `booking.events` | `BookingConfirmed`, `BookingCancelled`, `BookingExpired`, `BookingRefunded` | inventory (releases the seats of a paid `BookingCancelled`), notification |
+Every service writes its events to its own `outbox` table, in the transaction that made the change. A relay sends them to the service's topic; see [ADR: Kafka](adr/kafka.md). Locally the broker is Redpanda (`redpanda:9092` inside compose, `localhost:19092` from your machine), and Redpanda Console on http://localhost:8090 shows topics, messages and consumer groups.
 
-Every event has `event_id`, `event_type`, `aggregate_id`, `occurred_at` and `payload`. Consumers skip an `event_id` they have already processed.
+| Topic | Key | Events | Read by |
+|---|---|---|---|
+| `inventory.events` | hold ID | `SeatsHeld`, `SeatsBooked`, `HoldExpired`, `HoldReleased` | booking (`HoldExpired`, `HoldReleased`); catalog later |
+| `payment.events` | payment ID (one per booking) | `PaymentSucceeded`, `PaymentFailed`, `PaymentRefunded` | booking |
+| `booking.events` | booking ID | `BookingConfirmed`, `BookingCancelled`, `BookingExpired`, `BookingRefunded` | inventory (frees the seats of a paid `BookingCancelled`), notification (emails) |
+
+Each topic has a dead-letter topic `<topic>.dlq` (3 partitions each locally).
+
+**Envelope.** The message value is the same JSON in every service:
+
+```json
+{
+  "event_id": "9b1f...",
+  "event_type": "BookingConfirmed",
+  "aggregate_id": "b1",
+  "occurred_at": "2026-12-20T13:04:00Z",
+  "payload": { }
+}
+```
+
+**Delivery.** At least once: the same `event_id` can arrive twice. Consumers save `event_id` in `processed_messages` in the same transaction as their change, and skip one they have seen. Order holds per key only (all events of one hold, payment or booking). A message that still fails after 5 tries goes to `<topic>.dlq`. Unknown event types are skipped, so a producer can add events without breaking anyone.
+
+### inventory.events
+
+| Event | When | Payload |
+|---|---|---|
+| `SeatsHeld` | `POST /holds` | `hold_id`, `user_id`, `event_id`, `seat_ids`, `expires_at` |
+| `SeatsBooked` | `ConfirmHold` booked the seats | `hold_id`, `booking_id`, `user_id`, `event_id`, `seat_ids` |
+| `HoldExpired` | The sweeper (or the user's next `POST /holds`) expired the hold | `hold_id`, `user_id`, `event_id`, `seat_ids` |
+| `HoldReleased` | `DELETE /holds/{id}` or `ReleaseHold` | `hold_id`, `user_id`, `event_id`, `seat_ids` |
+
+### payment.events
+
+Every event has the same payload: `booking_id`, `payment_id`, `amount_cents`, `currency`, `status` (the payment's status after the event: `SUCCEEDED`, `REFUNDED`, ...), and `refund_id` on `PaymentRefunded` only.
+
+| Event | When | Booking does |
+|---|---|---|
+| `PaymentSucceeded` | Stripe says the intent succeeded | `ConfirmHold`: `CONFIRMED`, or `SEATS_LOST` → `CANCELLED` and refund |
+| `PaymentFailed` | A card was declined | Nothing: the user may try another card until the booking expires |
+| `PaymentRefunded` | The refund went through | `CANCELLED` → `REFUNDED` |
+
+### booking.events
+
+Every event has the same payload:
+
+| Field | |
+|---|---|
+| `booking_id`, `user_id`, `event_id`, `hold_id` | IDs |
+| `seat_ids` | The booking's seats |
+| `total_cents`, `currency` | The price |
+| `status` | The booking's status after the event |
+| `reason` | `BookingCancelled` only: `USER_CANCELLED`, `SEATS_LOST` or `HOLD_RELEASED` |
+| `paid` | `true` if the money was taken (a refund follows a cancel). Inventory frees `BOOKED` seats only for a paid `BookingCancelled`; unpaid seats were already freed by `ReleaseHold` |
+
+| Event | When |
+|---|---|
+| `BookingConfirmed` | Paid and the seats are booked |
+| `BookingCancelled` | User cancel, seats lost after payment, or the hold was released/expired first |
+| `BookingExpired` | Not paid in 10 minutes |
+| `BookingRefunded` | `PaymentRefunded` arrived for a cancelled booking |
+
+## When payment is unavailable
+
+Booking never waits on Stripe, but it does call the payment service (`CreatePayment`, `CancelPayment`, `RefundPayment`), each with a short timeout. If payment is down or slow:
+
+| Call | What the client sees | What happens after |
+|---|---|---|
+| `POST /bookings` | `503 SERVICE_UNAVAILABLE` with `Retry-After`. The booking was already saved as `PENDING_PAYMENT`, without a `client_secret` | Retry with the **same** `Idempotency-Key`: it returns the same booking and calls `CreatePayment` again. If the user never retries, the booking expires at 10 minutes |
+| `POST /bookings/{id}/cancel` (not paid) | `503`; the booking is unchanged | Retry. Booking must know the payment is stopped before it frees the seats |
+| `POST /bookings/{id}/cancel` (paid) | `202 CANCELLED`, the seats are freed | `RefundPayment` failed: the re-driver calls it again every few seconds until payment accepts it (`refund_requested_at` set) |
+| 10-minute timer | Nothing; the booking stays `PENDING_PAYMENT` | The re-driver keeps calling `CancelPayment` until payment answers: `CANCELLED` → `EXPIRED`, or `ALREADY_PAID` → confirm |
+| `GET /bookings/{id}` | Works: it only reads booking's database | |
+
+So a payment outage never leaves a booking in an unknown state. It stays `PENDING_PAYMENT` (a real state the frontend already shows) and ends once payment is back. Payment results that happened during the outage are in payment's outbox and reach booking through `payment.events` when the relay runs again. `loadtest/chaos/` tests exactly this: it kills payment, booking and inventory during purchases and checks that every booking ends in a final state.
+
+Inventory being down looks the same to the client (`503`, retry with the same key), and the re-driver retries `ReleaseHold` and `ConfirmHold` the same way.
 
 ## Late payments
 
