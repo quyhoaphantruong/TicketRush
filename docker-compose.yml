@@ -166,9 +166,11 @@ services:
       INVENTORY_URL: http://inventory:9090 # inventory's internal gRPC port
       PORT: "8080"
       REDRIVE_INTERVAL: 5s
-      # DEV ONLY: payments are faked in memory (Phase 1) and POST /dev/bookings/{id}/pay
-      # plays a successful payment. Never set this outside local development.
-      DEV_FAKE_PAYMENTS: "true"
+      PAYMENT_URL: http://payment:9090 # payment's internal gRPC port
+      # DEV ONLY: DEV_FAKE_PAYMENTS=true (in .env or your shell) fakes payments in memory
+      # instead of calling payment, and adds POST /dev/bookings/{id}/pay. Use it when you
+      # have no Stripe test account. Never set it outside local development.
+      DEV_FAKE_PAYMENTS: ${DEV_FAKE_PAYMENTS:-false}
     ports:
       - "8082:8080"
     depends_on:
@@ -178,6 +180,61 @@ services:
         condition: service_completed_successfully
       inventory:
         condition: service_started
+
+  # ---- payment (Phase 2) -------------------------------------------------------------
+  # Stripe in TEST mode. Put STRIPE_SECRET_KEY and STRIPE_WEBHOOK_SECRET in .env next to
+  # this file (copy .env.example; git ignores .env). Never commit real keys.
+  # Setup steps: services/payment/README.md.
+
+  # One-shot: applies the payment schema, then exits.
+  payment-migrate:
+    image: migrate/migrate:v4.18.1
+    command:
+      - -path=/migrations
+      - -database=postgres://ticketrush:ticketrush@postgres:5432/payment?sslmode=disable
+      - up
+    volumes:
+      - ./services/payment/db/migrations:/migrations:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  payment:
+    profiles: ["app"]
+    build:
+      # Repo root, because the service needs the shared api/ and pkg/ modules.
+      # services/payment/Dockerfile.dockerignore keeps the context small.
+      context: .
+      dockerfile: services/payment/Dockerfile
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+      DATABASE_URL: postgres://ticketrush:ticketrush@postgres:5432/payment?sslmode=disable
+      PORT: "8080"
+      INTERNAL_PORT: "9090"
+      STRIPE_SECRET_KEY: ${STRIPE_SECRET_KEY:-}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-}
+    ports:
+      - "8083:8080" # Stripe webhook (POST /api/v1/webhooks/stripe)
+      - "9093:9090" # internal connect/gRPC API (booking -> payment)
+    depends_on:
+      redpanda-topics:
+        condition: service_completed_successfully
+      payment-migrate:
+        condition: service_completed_successfully
+
+  # Forwards your Stripe test account's events to payment's webhook, so no public URL is
+  # needed. On start it logs "Your webhook signing secret is whsec_...": put that in .env as
+  # STRIPE_WEBHOOK_SECRET.
+  stripe-cli:
+    profiles: ["app"]
+    image: stripe/stripe-cli:v1.57.0
+    command: ["listen", "--forward-to", "http://payment:8080/api/v1/webhooks/stripe"]
+    environment:
+      STRIPE_API_KEY: ${STRIPE_SECRET_KEY:-}
+    depends_on:
+      payment:
+        condition: service_started
+  # ---- end payment ---------------------------------------------------------------------
 
   # Kafka-compatible broker for the outbox relays and consumers (docs/adr/kafka.md).
   # Inside compose: redpanda:9092. From your machine: localhost:19092.
