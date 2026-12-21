@@ -45,6 +45,7 @@ Clients call REST through the gateway. Services call each other with gRPC. Base 
 | 409 | Valid request, but it clashes with the current state |
 | 422 | Idempotency key reused with a different body |
 | 429 | Too many requests. Wait for `Retry-After` |
+| 503 | Another service we depend on didn't answer. Safe to retry after `Retry-After` |
 
 Endpoints below list only their own specific errors.
 
@@ -248,7 +249,7 @@ All of these have a timeout and are safe to retry.
 |---|---|---|
 | `inventory.events` | `SeatsHeld`, `SeatsBooked`, `HoldExpired`, `HoldReleased` | catalog, booking |
 | `payment.events` | `PaymentSucceeded`, `PaymentFailed`, `PaymentRefunded` | booking |
-| `booking.events` | `BookingConfirmed`, `BookingCancelled` | inventory (releases the seats), notification |
+| `booking.events` | `BookingConfirmed`, `BookingCancelled`, `BookingExpired`, `BookingRefunded` | inventory (releases the seats of a paid `BookingCancelled`), notification |
 
 Every event has `event_id`, `event_type`, `aggregate_id`, `occurred_at` and `payload`. Consumers skip an `event_id` they have already processed.
 
