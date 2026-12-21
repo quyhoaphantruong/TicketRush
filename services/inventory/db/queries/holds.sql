@@ -1,3 +1,18 @@
+-- name: ExpireStaleUserHold :one
+-- Step 0 of POST /holds, in the same transaction, just before CreateHold.
+-- If this user's ACTIVE hold for the event is past expires_at but the sweeper hasn't run yet,
+-- mark it EXPIRED now, so CreateHold doesn't fail with ACTIVE_HOLD_EXISTS. The caller then
+-- releases its tickets (ReleaseHoldTickets) and writes HoldExpired to the outbox.
+-- No row (pgx.ErrNoRows) means there was nothing to expire. The unique index allows at most one.
+-- If the sweeper has this row locked, we wait; Postgres then re-checks status and finds no row.
+UPDATE seat_holds
+SET status = 'EXPIRED', updated_at = now()
+WHERE user_id = @user_id
+  AND event_id = @event_id
+  AND status = 'ACTIVE'
+  AND expires_at < now()
+RETURNING *;
+
 -- name: CreateHold :one
 -- Step 1 of POST /holds. A unique violation on seat_holds_one_active_per_user_event
 -- means the user already has an active hold for this event (409 ACTIVE_HOLD_EXISTS).

@@ -1,6 +1,7 @@
 # Local development infra for TicketRush.
 #
 #   docker compose up -d                          # infra only: postgres + migrations + seed
+#   docker compose up -d postgres                 # just postgres, enough for `go test ./...`
 #   docker compose --profile app up -d --build    # also build and run the inventory service
 #   docker compose --profile app down             # stop everything (add -v to wipe the data)
 #
@@ -11,6 +12,8 @@ name: ticketrush
 services:
   postgres:
     image: postgres:16-alpine
+    # go test ./... runs several test packages at once, each with a 50-connection pool.
+    command: ["postgres", "-c", "max_connections=200"]
     environment:
       # Dev-only credentials. Never reuse them outside your machine.
       POSTGRES_USER: ticketrush

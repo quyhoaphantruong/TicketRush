@@ -12,8 +12,7 @@ import (
 )
 
 const claimExpiredHolds = `-- name: ClaimExpiredHolds :many
-SELECT id, user_id, event_id, seat_ids, status, idempotency_key, expires_at, created_at, updated_at 
-FROM seat_holds
+SELECT id, user_id, event_id, seat_ids, status, idempotency_key, expires_at, created_at, updated_at FROM seat_holds
 WHERE status = 'ACTIVE'
   AND expires_at < now() - interval '2 minutes'
 ORDER BY expires_at
@@ -75,6 +74,44 @@ func (q *Queries) CreateHold(ctx context.Context, arg CreateHoldParams) (SeatHol
 		arg.SeatIds,
 		arg.IdempotencyKey,
 	)
+	var i SeatHold
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.EventID,
+		&i.SeatIds,
+		&i.Status,
+		&i.IdempotencyKey,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const expireStaleUserHold = `-- name: ExpireStaleUserHold :one
+UPDATE seat_holds
+SET status = 'EXPIRED', updated_at = now()
+WHERE user_id = $1
+  AND event_id = $2
+  AND status = 'ACTIVE'
+  AND expires_at < now()
+RETURNING id, user_id, event_id, seat_ids, status, idempotency_key, expires_at, created_at, updated_at
+`
+
+type ExpireStaleUserHoldParams struct {
+	UserID  uuid.UUID `json:"user_id"`
+	EventID uuid.UUID `json:"event_id"`
+}
+
+// Step 0 of POST /holds, in the same transaction, just before CreateHold.
+// If this user's ACTIVE hold for the event is past expires_at but the sweeper hasn't run yet,
+// mark it EXPIRED now, so CreateHold doesn't fail with ACTIVE_HOLD_EXISTS. The caller then
+// releases its tickets (ReleaseHoldTickets) and writes HoldExpired to the outbox.
+// No row (pgx.ErrNoRows) means there was nothing to expire. The unique index allows at most one.
+// If the sweeper has this row locked, we wait; Postgres then re-checks status and finds no row.
+func (q *Queries) ExpireStaleUserHold(ctx context.Context, arg ExpireStaleUserHoldParams) (SeatHold, error) {
+	row := q.db.QueryRow(ctx, expireStaleUserHold, arg.UserID, arg.EventID)
 	var i SeatHold
 	err := row.Scan(
 		&i.ID,
