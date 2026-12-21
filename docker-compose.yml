@@ -229,6 +229,53 @@ services:
       redpanda:
         condition: service_healthy
 
+  # ---- notification (Phase 2) -----------------------------------------------
+  # Emails for booking events (services/notification). Mailpit catches every email
+  # locally: web UI at http://localhost:8025, SMTP on localhost:1025. Nothing leaves
+  # your machine.
+  mailpit:
+    image: axllent/mailpit:v1.21.0
+    ports:
+      - "8025:8025" # web UI
+      - "1025:1025" # SMTP
+
+  # One-shot: applies the notification schema, then exits.
+  notification-migrate:
+    image: migrate/migrate:v4.18.1
+    command:
+      - -path=/migrations
+      - -database=postgres://ticketrush:ticketrush@postgres:5432/notification?sslmode=disable
+      - up
+    volumes:
+      - ./services/notification/db/migrations:/migrations:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  notification:
+    profiles: ["app"]
+    build:
+      # Repo root, because the service needs the shared pkg/ module.
+      # services/notification/Dockerfile.dockerignore keeps the context small.
+      context: .
+      dockerfile: services/notification/Dockerfile
+    environment:
+      DATABASE_URL: postgres://ticketrush:ticketrush@postgres:5432/notification?sslmode=disable
+      KAFKA_BROKERS: redpanda:9092
+      SMTP_ADDR: mailpit:1025
+      MAIL_FROM: TicketRush <no-reply@ticketrush.local>
+      PORT: "8080"
+    ports:
+      - "8086:8080" # GET /healthz
+    depends_on:
+      redpanda-topics:
+        condition: service_completed_successfully
+      notification-migrate:
+        condition: service_completed_successfully
+      mailpit:
+        condition: service_started
+  # ---- end notification -----------------------------------------------------
+
 volumes:
   pgdata:
   redpanda:

@@ -10,3 +10,4 @@
 CREATE DATABASE inventory;
 CREATE DATABASE catalog;
 CREATE DATABASE booking;
+CREATE DATABASE notification;
