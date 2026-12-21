@@ -111,7 +111,7 @@ Changes every second during a sale, so it is separate from the layout. It is for
 { "currency": "USD", "seats": [ { "seat_id": "s1", "price_cents": 5000, "available": true } ] }
 ```
 
-HELD and BOOKED seats both show as `"available": false`. In Phase 6 this becomes a Redis bitmap, because JSON for 50k seats is too large.
+HELD and BOOKED seats both show as `"available": false`. An unknown event returns `404 EVENT_NOT_FOUND`. In Phase 6 this becomes a Redis bitmap, because JSON for 50k seats is too large.
 
 ### POST /holds
 
@@ -144,9 +144,9 @@ Holds all the requested seats, or none of them. Maximum 6 seats.
 
 ### DELETE /holds/{id}
 
-`204` Seats are available again. Calling it twice also returns 204.
+`204` Seats are available again. Calling it twice also returns 204, and so does an expired hold.
 
-Errors: `409 HOLD_ALREADY_USED` if a booking exists for it. Cancel the booking instead.
+Errors: `404 HOLD_NOT_FOUND` (no such hold, or another user's), `409 HOLD_ALREADY_USED` if a booking exists for it. Cancel the booking instead.
 
 ## Booking
 
@@ -246,7 +246,7 @@ All of these have a timeout and are safe to retry.
 
 | Topic | Events | Read by |
 |---|---|---|
-| `inventory.events` | `SeatsHeld`, `SeatsBooked`, `HoldExpired` | catalog, booking |
+| `inventory.events` | `SeatsHeld`, `SeatsBooked`, `HoldExpired`, `HoldReleased` | catalog, booking |
 | `payment.events` | `PaymentSucceeded`, `PaymentFailed`, `PaymentRefunded` | booking |
 | `booking.events` | `BookingConfirmed`, `BookingCancelled` | inventory (releases the seats), notification |
 

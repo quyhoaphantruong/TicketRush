@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/hold"
@@ -15,7 +16,7 @@ import (
 const maxBodyBytes = 4 << 10
 
 type holdsHandler struct {
-	holds HoldCreator
+	holds Holds
 	log   *slog.Logger
 }
 
@@ -34,10 +35,8 @@ type createHoldResponse struct {
 
 // create handles POST /api/v1/holds.
 func (h *holdsHandler) create(w http.ResponseWriter, r *http.Request) {
-	// The gateway validates the JWT and sets X-User-ID; this service trusts it.
-	userID, err := uuid.Parse(r.Header.Get("X-User-ID"))
-	if err != nil {
-		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Missing or invalid user", nil)
+	user, ok := callerID(w, r)
+	if !ok {
 		return
 	}
 	key, err := uuid.Parse(r.Header.Get("Idempotency-Key"))
@@ -55,7 +54,7 @@ func (h *holdsHandler) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	created, err := h.holds.Create(r.Context(), hold.CreateInput{
-		UserID:         userID,
+		UserID:         user,
 		EventID:        req.EventID,
 		SeatIDs:        req.SeatIDs,
 		IdempotencyKey: key.String(),
@@ -88,6 +87,31 @@ func (h *holdsHandler) writeCreateError(w http.ResponseWriter, r *http.Request, 
 		writeError(w, http.StatusUnprocessableEntity, "IDEMPOTENCY_KEY_REUSED", "Idempotency-Key was used for a different request", nil)
 	default:
 		h.log.ErrorContext(r.Context(), "create hold failed", "err", err)
+		writeError(w, http.StatusInternalServerError, "INTERNAL", "Something went wrong", nil)
+	}
+}
+
+// release handles DELETE /api/v1/holds/{id}. Releasing twice also answers 204.
+func (h *holdsHandler) release(w http.ResponseWriter, r *http.Request) {
+	user, ok := callerID(w, r)
+	if !ok {
+		return
+	}
+	holdID, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		writeError(w, http.StatusNotFound, "HOLD_NOT_FOUND", "Hold not found", nil)
+		return
+	}
+
+	switch err := h.holds.Release(r.Context(), user, holdID); {
+	case err == nil:
+		w.WriteHeader(http.StatusNoContent)
+	case errors.Is(err, hold.ErrHoldNotFound):
+		writeError(w, http.StatusNotFound, "HOLD_NOT_FOUND", "Hold not found", nil)
+	case errors.Is(err, hold.ErrHoldAlreadyUsed):
+		writeError(w, http.StatusConflict, "HOLD_ALREADY_USED", "This hold is part of a booking; cancel the booking instead", nil)
+	default:
+		h.log.ErrorContext(r.Context(), "release hold failed", "err", err, "hold_id", holdID)
 		writeError(w, http.StatusInternalServerError, "INTERNAL", "Something went wrong", nil)
 	}
 }

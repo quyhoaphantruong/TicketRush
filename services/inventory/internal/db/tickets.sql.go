@@ -265,13 +265,25 @@ func (q *Queries) ReleaseBookedTickets(ctx context.Context, bookingID uuid.NullU
 }
 
 const releaseHoldTickets = `-- name: ReleaseHoldTickets :execrows
+WITH mine AS (
+    SELECT t.event_id, t.seat_id
+    FROM tickets t
+    WHERE t.hold_id = $1 AND t.status = 'HELD'
+    ORDER BY t.seat_id
+    FOR UPDATE
+)
 UPDATE tickets
 SET status = 'AVAILABLE', hold_id = NULL, held_until = NULL, updated_at = now()
-WHERE hold_id = $1 AND status = 'HELD'
+FROM mine
+WHERE tickets.event_id = mine.event_id
+  AND tickets.seat_id = mine.seat_id
+  AND tickets.status = 'HELD'
 `
 
 // DELETE /holds/{id}, an unpaid booking cancelled, or the sweeper expiring a hold.
 // Only touches seats that still belong to this hold, never seats someone else took over.
+// Locks in seat_id order like HoldTickets: a plain UPDATE locks in any order, and could
+// deadlock with a new hold taking over the same expired seats.
 func (q *Queries) ReleaseHoldTickets(ctx context.Context, holdID uuid.NullUUID) (int64, error) {
 	result, err := q.db.Exec(ctx, releaseHoldTickets, holdID)
 	if err != nil {

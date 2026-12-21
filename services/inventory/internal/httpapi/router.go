@@ -10,16 +10,25 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
+	"github.com/google/uuid"
+
+	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/availability"
 	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/hold"
 )
 
-// HoldCreator is what the holds handler needs. *hold.Service implements it.
-type HoldCreator interface {
+// Holds is what the holds handlers need. *hold.Service implements it.
+type Holds interface {
 	Create(ctx context.Context, in hold.CreateInput) (hold.Hold, error)
+	Release(ctx context.Context, userID, holdID uuid.UUID) error
+}
+
+// Availability is what the availability handler needs. *availability.Service implements it.
+type Availability interface {
+	Get(ctx context.Context, eventID uuid.UUID) (availability.Event, error)
 }
 
 // NewRouter wires all routes.
-func NewRouter(holds HoldCreator, log *slog.Logger) http.Handler {
+func NewRouter(holds Holds, avail Availability, log *slog.Logger) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
@@ -29,8 +38,11 @@ func NewRouter(holds HoldCreator, log *slog.Logger) http.Handler {
 	})
 
 	h := &holdsHandler{holds: holds, log: log}
+	a := &availabilityHandler{avail: avail, log: log}
 	r.Route("/api/v1", func(r chi.Router) {
+		r.Get("/events/{id}/availability", a.get)
 		r.Post("/holds", h.create)
+		r.Delete("/holds/{id}", h.release)
 	})
 	return r
 }
@@ -52,4 +64,15 @@ func writeError(w http.ResponseWriter, status int, code, message string, details
 		details = map[string]any{}
 	}
 	writeJSON(w, status, errorBody{Code: code, Message: message, Details: details})
+}
+
+// callerID reads the caller's ID. The gateway validates the JWT and sets X-User-ID;
+// this service trusts it. On failure it has already written 401.
+func callerID(w http.ResponseWriter, r *http.Request) (uuid.UUID, bool) {
+	id, err := uuid.Parse(r.Header.Get("X-User-ID"))
+	if err != nil {
+		writeError(w, http.StatusUnauthorized, "UNAUTHORIZED", "Missing or invalid user", nil)
+		return uuid.Nil, false
+	}
+	return id, true
 }

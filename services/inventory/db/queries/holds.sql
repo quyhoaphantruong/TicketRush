@@ -44,3 +44,15 @@ FOR UPDATE SKIP LOCKED;
 UPDATE seat_holds
 SET status = @status, updated_at = now()
 WHERE id = @id AND status = 'ACTIVE';
+
+-- name: GetHoldForUpdate :one
+-- DELETE /holds/{id} and ConfirmHold lock the hold row first, then its tickets
+-- (the same order as POST /holds), so they never deadlock each other.
+SELECT * FROM seat_holds WHERE id = @id FOR UPDATE;
+
+-- name: MarkHoldConfirmed :execrows
+-- ConfirmHold, after ConfirmTickets got every seat. Also works for a late payment whose hold is
+-- already EXPIRED or RELEASED. 0 rows means it was CONFIRMED before: a retry, so no new event.
+UPDATE seat_holds
+SET status = 'CONFIRMED', updated_at = now()
+WHERE id = @id AND status <> 'CONFIRMED';

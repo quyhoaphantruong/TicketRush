@@ -232,22 +232,33 @@ func (s *Service) replay(ctx context.Context, in CreateInput, seats []uuid.UUID)
 	}
 	sh.SeatIds = stored
 
-	prices, err := s.q.GetSeatPrices(ctx, db.GetSeatPricesParams{EventID: sh.EventID, SeatIds: stored})
+	h, _, err := s.price(ctx, sh)
+	return h, true, err
+}
+
+// price rebuilds a stored hold's total and per-seat prices from its tickets.
+// Prices are fixed per seat, so this works whatever state the hold is in now.
+func (s *Service) price(ctx context.Context, sh db.SeatHold) (Hold, []SeatPrice, error) {
+	sh.SeatIds = slices.Clone(sh.SeatIds)
+	sortUUIDs(sh.SeatIds)
+	prices, err := s.q.GetSeatPrices(ctx, db.GetSeatPricesParams{EventID: sh.EventID, SeatIds: sh.SeatIds})
 	if err != nil {
-		return Hold{}, true, fmt.Errorf("get seat prices: %w", err)
+		return Hold{}, nil, fmt.Errorf("get seat prices: %w", err)
 	}
-	if len(prices) != len(stored) {
-		return Hold{}, true, fmt.Errorf("replay hold %s: found %d of %d tickets", sh.ID, len(prices), len(stored))
+	if len(prices) != len(sh.SeatIds) {
+		return Hold{}, nil, fmt.Errorf("hold %s: found %d of %d tickets", sh.ID, len(prices), len(sh.SeatIds))
 	}
 	rows := make([]db.HoldTicketsRow, len(prices))
+	seats := make([]SeatPrice, len(prices))
 	for i, p := range prices {
 		rows[i] = db.HoldTicketsRow(p)
+		seats[i] = SeatPrice{SeatID: p.SeatID, PriceCents: p.PriceCents}
 	}
 	total, currency, err := sumPrices(rows)
 	if err != nil {
-		return Hold{}, true, err
+		return Hold{}, nil, err
 	}
-	return toHold(sh, total, currency), true, nil
+	return toHold(sh, total, currency), seats, nil
 }
 
 // sumPrices adds up the ticket prices. Mixed currencies in one event is a data bug.
