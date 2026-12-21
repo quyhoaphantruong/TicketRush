@@ -97,10 +97,22 @@ WHERE tickets.event_id = mine.event_id
   AND tickets.status = 'HELD';
 
 -- name: ReleaseBookedTickets :execrows
--- A paid booking was cancelled (the refund happens in the payment service).
+-- A paid booking was cancelled (BookingCancelled with paid: true; the refund happens in the
+-- payment service). Locks in seat_id order, like ReleaseHoldTickets, so it can't deadlock
+-- with a hold or a confirm on the same seats.
+WITH booked AS (
+    SELECT t.event_id, t.seat_id
+    FROM tickets t
+    WHERE t.booking_id = @booking_id AND t.status = 'BOOKED'
+    ORDER BY t.seat_id
+    FOR UPDATE
+)
 UPDATE tickets
 SET status = 'AVAILABLE', hold_id = NULL, booking_id = NULL, updated_at = now()
-WHERE booking_id = @booking_id AND status = 'BOOKED';
+FROM booked
+WHERE tickets.event_id = booked.event_id
+  AND tickets.seat_id = booked.seat_id
+  AND tickets.status = 'BOOKED';
 
 -- name: GetSeatPrices :many
 -- Rebuilds the total of an idempotent replay of POST /holds. Prices are fixed per seat,

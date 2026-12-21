@@ -350,3 +350,44 @@ func TestRace_ReleaseVsTakeover(t *testing.T) {
 		}
 	}
 }
+
+// ---------- ReleaseBooked (booking.events: BookingCancelled, paid) ----------
+
+func TestReleaseBooked_FreesSeatsOnce(t *testing.T) {
+	pool := testdb.Pool(t)
+	svc := hold.NewService(pool)
+	eventID, seats := testdb.SeedEvent(t, pool, 3, 5000)
+	h := mustCreate(t, svc, hold.CreateInput{UserID: uuid.New(), EventID: eventID, SeatIDs: seats[:2], IdempotencyKey: newKey()})
+	booking := uuid.New()
+	if err := svc.Confirm(context.Background(), h.ID, booking); err != nil {
+		t.Fatal(err)
+	}
+	other := mustCreate(t, svc, hold.CreateInput{UserID: uuid.New(), EventID: eventID, SeatIDs: seats[2:], IdempotencyKey: newKey()})
+	otherBooking := uuid.New()
+	if err := svc.Confirm(context.Background(), other.ID, otherBooking); err != nil {
+		t.Fatal(err)
+	}
+
+	msg := uuid.New()
+	n, err := svc.ReleaseBooked(context.Background(), msg, booking)
+	if err != nil || n != 2 {
+		t.Fatalf("ReleaseBooked = %d, %v; want 2 seats", n, err)
+	}
+	for _, s := range seats[:2] {
+		if tk := getTicket(t, pool, eventID, s); tk.Status != "AVAILABLE" || tk.HoldID != nil {
+			t.Errorf("seat %s = %s hold_id=%v, want AVAILABLE", s, tk.Status, tk.HoldID)
+		}
+	}
+	if n := bookedFor(t, pool, eventID, otherBooking); n != 1 {
+		t.Errorf("another booking's seat was touched: %d booked, want 1", n)
+	}
+
+	// The same message again (Kafka redelivery): nothing happens, even if the seat was sold again.
+	again := mustCreate(t, svc, hold.CreateInput{UserID: uuid.New(), EventID: eventID, SeatIDs: seats[:1], IdempotencyKey: newKey()})
+	if n, err := svc.ReleaseBooked(context.Background(), msg, booking); err != nil || n != 0 {
+		t.Fatalf("redelivered: %d, %v; want 0, nil", n, err)
+	}
+	if tk := getTicket(t, pool, eventID, seats[0]); tk.Status != "HELD" || *tk.HoldID != again.ID {
+		t.Errorf("seat = %s, want still HELD by the new hold", tk.Status)
+	}
+}

@@ -17,7 +17,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/quyhoaphantruong/TicketRush/pkg/eventbus"
 	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/availability"
+	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/bookingevents"
 	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/grpcapi"
 	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/hold"
 	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/httpapi"
@@ -69,13 +71,34 @@ func run(log *slog.Logger) error {
 	// pool.Close, so a sweep in progress has rolled back before the pool goes away.
 	workCtx, stopWork := context.WithCancel(ctx)
 	var workers sync.WaitGroup
+	// Defers run last-in first-out: stop the workers, wait for them, then close the Kafka
+	// clients they were using.
+	closeKafka := func() {}
+	defer func() { closeKafka() }()
 	defer workers.Wait()
 	defer stopWork()
 
 	sw := sweeper.New(holds, sweepCfg, log.With("component", "sweeper"))
 	workers.Go(func() { sw.Run(workCtx) })
 
-	// TODO: start the outbox relay.
+	// Kafka (docs/adr/kafka.md): send our outbox to inventory.events, and read booking.events
+	// to free the seats of cancelled paid bookings. Off when KAFKA_BROKERS is empty, so the
+	// service still runs (and its tests pass) without a broker.
+	if brokers := eventbus.BrokersFromEnv(); len(brokers) > 0 {
+		closeBus, err := eventbus.Start(workCtx, &workers, pool, eventbus.Config{
+			Brokers: brokers,
+			Group:   "inventory",
+			Produce: "inventory.events",
+			Consume: []string{"booking.events"},
+			Handler: bookingevents.Handler(holds, log.With("component", "booking-events")),
+		}, log)
+		if err != nil {
+			return err
+		}
+		closeKafka = closeBus
+	} else {
+		log.Warn("KAFKA_BROKERS is empty: outbox events are not sent and booking.events is not read")
+	}
 
 	public := &http.Server{
 		Addr:              ":" + port,

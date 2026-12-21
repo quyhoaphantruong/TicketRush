@@ -250,12 +250,24 @@ func (q *Queries) ListUnavailableSeats(ctx context.Context, arg ListUnavailableS
 }
 
 const releaseBookedTickets = `-- name: ReleaseBookedTickets :execrows
+WITH booked AS (
+    SELECT t.event_id, t.seat_id
+    FROM tickets t
+    WHERE t.booking_id = $1 AND t.status = 'BOOKED'
+    ORDER BY t.seat_id
+    FOR UPDATE
+)
 UPDATE tickets
 SET status = 'AVAILABLE', hold_id = NULL, booking_id = NULL, updated_at = now()
-WHERE booking_id = $1 AND status = 'BOOKED'
+FROM booked
+WHERE tickets.event_id = booked.event_id
+  AND tickets.seat_id = booked.seat_id
+  AND tickets.status = 'BOOKED'
 `
 
-// A paid booking was cancelled (the refund happens in the payment service).
+// A paid booking was cancelled (BookingCancelled with paid: true; the refund happens in the
+// payment service). Locks in seat_id order, like ReleaseHoldTickets, so it can't deadlock
+// with a hold or a confirm on the same seats.
 func (q *Queries) ReleaseBookedTickets(ctx context.Context, bookingID uuid.NullUUID) (int64, error) {
 	result, err := q.db.Exec(ctx, releaseBookedTickets, bookingID)
 	if err != nil {

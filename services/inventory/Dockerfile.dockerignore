@@ -8,6 +8,7 @@
 !api/go.mod
 !api/go.sum
 !api/gen/
+!pkg/
 !services/inventory/go.mod
 !services/inventory/go.sum
 !services/inventory/cmd/

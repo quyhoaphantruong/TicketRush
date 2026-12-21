@@ -128,3 +128,27 @@ func (s *Service) Confirm(ctx context.Context, holdID, bookingID uuid.UUID) erro
 		return insertSeatsBooked(ctx, q, sh, bookingID)
 	})
 }
+
+// ReleaseBooked frees the seats of a paid booking that was cancelled (BookingCancelled with
+// paid: true, from booking.events). messageID is the Kafka event_id: it is recorded in the
+// same transaction, so a redelivered message changes nothing. It returns how many seats were
+// freed (0 for a duplicate, or if they were already free).
+func (s *Service) ReleaseBooked(ctx context.Context, messageID, bookingID uuid.UUID) (int64, error) {
+	var freed int64
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := s.q.WithTx(tx)
+		fresh, err := q.TryMarkProcessed(ctx, messageID)
+		if err != nil {
+			return fmt.Errorf("mark processed: %w", err)
+		}
+		if fresh == 0 {
+			return nil // already handled
+		}
+		freed, err = q.ReleaseBookedTickets(ctx, uuid.NullUUID{UUID: bookingID, Valid: true})
+		if err != nil {
+			return fmt.Errorf("release booked tickets: %w", err)
+		}
+		return nil
+	})
+	return freed, err
+}
