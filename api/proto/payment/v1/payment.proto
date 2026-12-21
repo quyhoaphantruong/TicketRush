@@ -1,0 +1,73 @@
+syntax = "proto3";
+
+package payment.v1;
+
+// PaymentService is the payment service's internal API. Only the booking service (the saga
+// orchestrator, docs/adr/saga.md) calls it, on the internal port (9090), never through the
+// gateway.
+//
+// Every call is keyed by booking_id and safe to retry: a second call returns the first
+// result. IDs are UUID strings. A malformed ID is INVALID_ARGUMENT.
+service PaymentService {
+  // CreatePayment starts a Stripe payment for a booking and returns the client_secret the
+  // browser needs to show Stripe's card form. It does not wait for the user to pay: the
+  // result arrives later on payment.events (PaymentSucceeded / PaymentFailed).
+  // A second call for the same booking returns the same client_secret.
+  // FAILED_PRECONDITION: the booking's payment was cancelled, or an earlier call used a
+  // different amount or currency.
+  rpc CreatePayment(CreatePaymentRequest) returns (CreatePaymentResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+
+  // CancelPayment stops a payment that hasn't succeeded, so the user can no longer pay.
+  // ALREADY_PAID is a normal answer, not an error: the money arrived first, so booking
+  // carries on as paid. A booking with no payment yet is recorded as cancelled, so a later
+  // CreatePayment can't start one.
+  // ABORTED: Stripe is still processing the payment; try again shortly.
+  rpc CancelPayment(CancelPaymentRequest) returns (CancelPaymentResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+
+  // RefundPayment starts a full refund of a paid booking. The result arrives later on
+  // payment.events as PaymentRefunded. Calling it again changes nothing.
+  // NOT_FOUND: the booking has no payment.
+  // FAILED_PRECONDITION: the payment has not succeeded.
+  rpc RefundPayment(RefundPaymentRequest) returns (RefundPaymentResponse) {
+    option idempotency_level = IDEMPOTENT;
+  }
+}
+
+message CreatePaymentRequest {
+  string booking_id = 1;
+  // Worked out by booking from inventory's prices; must be > 0.
+  int64 amount_cents = 2;
+  // ISO 4217, e.g. "USD".
+  string currency = 3;
+}
+
+message CreatePaymentResponse {
+  // For Stripe's Payment Element in the browser. Card details go straight to Stripe.
+  string client_secret = 1;
+}
+
+message CancelPaymentRequest {
+  string booking_id = 1;
+}
+
+enum CancelPaymentResult {
+  CANCEL_PAYMENT_RESULT_UNSPECIFIED = 0;
+  // The user can no longer pay.
+  CANCEL_PAYMENT_RESULT_CANCELLED = 1;
+  // Too late: the payment succeeded (it may even be refunded since). Treat the booking as paid.
+  CANCEL_PAYMENT_RESULT_ALREADY_PAID = 2;
+}
+
+message CancelPaymentResponse {
+  CancelPaymentResult result = 1;
+}
+
+message RefundPaymentRequest {
+  string booking_id = 1;
+}
+
+message RefundPaymentResponse {}
