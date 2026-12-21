@@ -63,10 +63,25 @@ Do this the way you would in a system design interview. It is the practice.
 - ✅ Exit test: 1,000 goroutines try to grab the same seat, and exactly one wins
 
 ### Phase 2: Async flows and the saga
-- [ ] Add Kafka, the outbox, payment and notification
+- [x] Add Kafka (Redpanda locally, with Redpanda Console on :8090) and a topic per service with a `.dlq` topic each (`docs/adr/kafka.md`)
+- [x] Outbox relay: each service sends its `outbox` table to Kafka (`pkg/outbox`)
+- [x] Consumers that commit after the handler, dedupe on `event_id` and send poison messages to the DLQ (`pkg/consume`)
+- [x] Wire inventory (publishes hold events, frees the seats of cancelled paid bookings) and booking (publishes booking events, feeds payment and inventory events into the saga)
+- [ ] Payment service: Stripe test mode, `CreatePayment` / `CancelPayment` / `RefundPayment`, webhook → `payment.events`
+- [ ] Notification service: reads `booking.events`, sends email (Mailpit locally)
 - [ ] Handle hold expiry and compensation (undoing earlier steps)
 - [ ] Build a small web frontend (`web/`). It needs only a few pages: event list → seat map (catalog layout + inventory availability) → hold → pay with Stripe Elements using `client_secret` → booking status page that checks `GET /bookings/{id}` every 2 seconds. The card form must run in a browser, so this is the first phase that needs a UI. Before this, curl is enough
 - ✅ Exit test: kill payment partway through a purchase. The system recovers and the seat is released or confirmed. It never stays in limbo.
+- Exit test script: `loadtest/chaos/` (kills payment, booking and inventory during purchases, then checks the invariants in Postgres)
+
+### Phase 2b: Real users (user service and gateway)
+- [ ] **user** service: sign-up, login, profile with email; issues JWTs
+- [ ] **gateway**: checks the JWT, sets `X-User-ID`, routes `/api/v1/*`, basic rate limiting
+- [ ] Frontend: log in instead of a made-up user ID
+- [ ] Notification looks up the user's email (or booking copies it into its events) instead of a placeholder address
+- ✅ Exit test: a user signs up, logs in, buys a ticket in the browser, and gets the confirmation email in Mailpit
+
+Why here: until now every service trusts an `X-User-ID` header that curl or the frontend makes up, and notification has no real address to send to. Both are fine for testing the saga, but not for a demo. Doing it before Phase 3 means Kubernetes gets the final set of services and one Ingress in front of the gateway, instead of re-plumbing routes later. It is small (basic CRUD, a JWT middleware), so it doesn't hold up the harder phases.
 
 ### Phase 3: Kubernetes, locally
 - [ ] Use `kind` or `k3d`, with Helm charts or Kustomize
