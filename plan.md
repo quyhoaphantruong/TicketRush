@@ -67,12 +67,12 @@ Do this the way you would in a system design interview. It is the practice.
 - [x] Outbox relay: each service sends its `outbox` table to Kafka (`pkg/outbox`)
 - [x] Consumers that commit after the handler, dedupe on `event_id` and send poison messages to the DLQ (`pkg/consume`)
 - [x] Wire inventory (publishes hold events, frees the seats of cancelled paid bookings) and booking (publishes booking events, feeds payment and inventory events into the saga)
-- [ ] Payment service: Stripe test mode, `CreatePayment` / `CancelPayment` / `RefundPayment`, webhook → `payment.events`
-- [ ] Notification service: reads `booking.events`, sends email (Mailpit locally)
-- [ ] Handle hold expiry and compensation (undoing earlier steps)
-- [ ] Build a small web frontend (`web/`). It needs only a few pages: event list → seat map (catalog layout + inventory availability) → hold → pay with Stripe Elements using `client_secret` → booking status page that checks `GET /bookings/{id}` every 2 seconds. The card form must run in a browser, so this is the first phase that needs a UI. Before this, curl is enough
+- [x] Payment service: Stripe test mode, `CreatePayment` / `CancelPayment` / `RefundPayment`, webhook → `payment.events`
+- [x] Notification service: reads `booking.events`, sends email (Mailpit locally)
+- [x] Handle hold expiry and compensation (undoing earlier steps): sweeper, saga compensation, refunds, freeing seats of cancelled paid bookings
+- [x] Build a small web frontend (`web/`). It needs only a few pages: event list → seat map (catalog layout + inventory availability) → hold → pay with Stripe Elements using `client_secret` → booking status page that checks `GET /bookings/{id}` every 2 seconds. The card form must run in a browser, so this is the first phase that needs a UI. Before this, curl is enough
 - ✅ Exit test: kill payment partway through a purchase. The system recovers and the seat is released or confirmed. It never stays in limbo.
-- Exit test script: `loadtest/chaos/` (kills payment, booking and inventory during purchases, then checks the invariants in Postgres)
+- Exit test script: `loadtest/chaos/` (kills payment, booking and inventory during purchases, then checks the invariants in Postgres). Not yet run against the live stack; the real Stripe path and the UI are also still to be tried end to end
 
 ### Phase 2b: Real users (user service and gateway)
 - [ ] **user** service: sign-up, login, profile with email; issues JWTs

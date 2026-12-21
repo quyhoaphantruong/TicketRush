@@ -25,6 +25,9 @@ Read [`docs/adr/kafka.md`](../docs/adr/kafka.md) first. It explains every choice
 ### Start the stack
 
 ```bash
+# Fake payments: these exercises pay through booking's dev endpoint, not Stripe.
+# (payment itself still needs Stripe test keys in .env to start; it isn't used here.)
+export DEV_FAKE_PAYMENTS=true
 docker compose --profile app up -d --build     # pulls images the first time
 docker compose ps                              # redpanda-topics should be "exited (0)"
 ```
@@ -56,7 +59,7 @@ status() { curl -s localhost:8082/api/v1/bookings/$2 -H "X-User-ID: $1" | jq -r 
 peek() { rpk topic consume "$1" -o start -n "${2:-20}" | jq -c '{p:.partition,o:.offset,k:.key,t:(.value|fromjson|.event_type),id:(.value|fromjson|.event_id)}'; }
 ```
 
-`pay` uses the dev endpoint, so booking must run with `DEV_FAKE_PAYMENTS=true` (compose sets it). With fake payments, no `payment.events` are produced: the fake answers inside booking.
+`pay` uses the dev endpoint, so booking must run with `DEV_FAKE_PAYMENTS=true` (compose defaults it to `false`; the export above turns it on). With fake payments, no `payment.events` are produced: the fake answers inside booking. To see real `payment.events`, put Stripe test keys in `.env`, leave `DEV_FAKE_PAYMENTS` unset and pay in the web UI with card 4242 4242 4242 4242.
 
 ---
 

@@ -32,9 +32,7 @@ type Event struct {
 // HandleEvent applies one event at least once and its effect exactly once: the event_id
 // goes into processed_messages in the same transaction as the booking change, and a
 // redelivered event is skipped. An error means "not handled": don't commit the Kafka
-// offset, the message comes again.
-//
-// Not wired to Kafka yet (Phase 2).
+// offset, the message comes again. The Kafka consumer (internal/eventsin) calls it.
 func (s *Service) HandleEvent(ctx context.Context, ev Event) error {
 	if ev.ID == uuid.Nil {
 		return errors.New("event has no event_id")

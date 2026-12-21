@@ -15,6 +15,7 @@ The manifests here are deliberately small and hand-written. Phase 3 turns them i
 | inventory | 8080 public REST, 9090 internal connect/gRPC (h2c + HTTP/1.1) | `DATABASE_URL`, `PORT`, `INTERNAL_PORT`, optional `KAFKA_BROKERS` | `GET /healthz` on 8080 | stops workers (sweeper, relay, consumer), then `Shutdown` with 15 s for in-flight requests |
 | catalog | 8080 | `DATABASE_URL`, `PORT`, optional `REDIS_URL` | `GET /healthz` | `Shutdown`, 15 s |
 | booking | 8080 | `DATABASE_URL`, `PORT`, `INVENTORY_URL` (the 9090 address), optional `KAFKA_BROKERS`, `DEV_FAKE_PAYMENTS` | `GET /healthz` | stops re-driver, relay, consumer; `Shutdown`, 15 s |
+| payment | 8080 Stripe webhook, 9090 internal connect/gRPC | `DATABASE_URL`, `STRIPE_SECRET_KEY` (`sk_test_…`), `STRIPE_WEBHOOK_SECRET` (`whsec_…`), optional `KAFKA_BROKERS` | `GET /healthz` | refuses to start without test keys; leave it out and use `DEV_FAKE_PAYMENTS` in booking for these exercises |
 | notification | 8080 | `DATABASE_URL`, `KAFKA_BROKERS` (**required**), `SMTP_ADDR` | `GET /healthz` | stops the consumer; `Shutdown`, 10 s |
 
 - Every service **pings Postgres at startup and exits** if it can't reach it.
