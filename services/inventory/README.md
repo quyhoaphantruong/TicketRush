@@ -53,9 +53,27 @@ Owns tickets (one per seat per event) and seat holds. Its job is to make sure no
 **Sweeper (goroutine, every few seconds)**
 
 1. `BEGIN`
-2. `ClaimExpiredHolds`
-3. For each hold: `ReleaseHoldTickets`, `FinishHold` with `EXPIRED`, `InsertOutboxEvent` with `HoldExpired`.
+2. `ClaimExpiredHolds`: up to 100 `ACTIVE` holds whose 2-minute grace is over, `FOR UPDATE SKIP LOCKED`.
+3. For each hold: `FinishHold` with `EXPIRED`, `ReleaseHoldTickets`, `InsertOutboxEvent` with `HoldExpired`.
 4. `COMMIT`
+
+## Sweeper
+
+`internal/sweeper` runs in a goroutine started by `main.go`. It sweeps once at start, then every 5 seconds. Each sweep runs the transaction above (`hold.Service.ExpireBatch`) again until a batch comes back with fewer than 100 holds, so a big backlog is cleared in small transactions.
+
+- **Why it exists.** A seat is already free for `POST /holds` once `held_until` passes, so nobody waits for the sweeper to buy a seat. The sweeper marks the hold `EXPIRED`, sets the tickets back to `AVAILABLE` (so the seat map is right) and sends `HoldExpired` (so catalog and booking hear about it).
+- **The 2-minute grace.** A hold is only swept 2 minutes after `expires_at`, so a payment that arrives just in time can still confirm it.
+- **Several pods.** `SKIP LOCKED` makes each pod skip holds another pod is working on, so every hold is expired once and gets one `HoldExpired`.
+- **Seats taken over.** `ReleaseHoldTickets` only frees tickets that still point at the expired hold. If someone else already holds the seat, it is left alone.
+- **Errors.** A failed batch rolls back, gets logged, and is tried again on the next tick.
+- **Shutdown.** On SIGTERM the sweeper stops. A batch in progress is cancelled and rolls back, so its holds are swept later. `main` waits for the sweeper before closing the database pool.
+
+| Env | Default | |
+|---|---|---|
+| `SWEEP_INTERVAL` | `5s` | Time between sweeps (a Go duration) |
+| `SWEEP_BATCH_SIZE` | `100` | Most holds per transaction |
+
+See `docs/adr/hold-sweeper-cron.md` for why it is a goroutine and not a CronJob.
 
 ## Run it
 
