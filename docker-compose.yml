@@ -67,6 +67,7 @@ services:
       context: .
       dockerfile: services/inventory/Dockerfile
     environment:
+      KAFKA_BROKERS: redpanda:9092
       DATABASE_URL: postgres://ticketrush:ticketrush@postgres:5432/inventory?sslmode=disable
       PORT: "8080"
       INTERNAL_PORT: "9090"
@@ -74,6 +75,8 @@ services:
       - "8080:8080" # public REST API
       - "9090:9090" # internal connect/gRPC API (booking -> inventory)
     depends_on:
+      redpanda-topics:
+        condition: service_completed_successfully
       inventory-migrate:
         condition: service_completed_successfully
       inventory-seed:
@@ -158,6 +161,7 @@ services:
       context: .
       dockerfile: services/booking/Dockerfile
     environment:
+      KAFKA_BROKERS: redpanda:9092
       DATABASE_URL: postgres://ticketrush:ticketrush@postgres:5432/booking?sslmode=disable
       INVENTORY_URL: http://inventory:9090 # inventory's internal gRPC port
       PORT: "8080"
@@ -168,13 +172,63 @@ services:
     ports:
       - "8082:8080"
     depends_on:
+      redpanda-topics:
+        condition: service_completed_successfully
       booking-migrate:
         condition: service_completed_successfully
       inventory:
         condition: service_started
 
-  # Later phases:
-  # redpanda:  # Kafka-compatible broker for the outbox relay
+  # Kafka-compatible broker for the outbox relays and consumers (docs/adr/kafka.md).
+  # Inside compose: redpanda:9092. From your machine: localhost:19092.
+  redpanda:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+    command:
+      - redpanda
+      - start
+      - --mode=dev-container
+      - --smp=1
+      - --memory=512M
+      - --kafka-addr=internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr=internal://redpanda:9092,external://localhost:19092
+    ports:
+      - "19092:19092"
+    volumes:
+      - redpanda:/var/lib/redpanda/data
+    healthcheck:
+      test: ["CMD-SHELL", "rpk cluster health | grep -E 'Healthy:.+true'"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # One-shot: creates the topics and their dead-letter topics. Safe to re-run.
+  redpanda-topics:
+    image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -e
+        for t in inventory.events booking.events payment.events; do
+          for name in "$$t" "$$t.dlq"; do
+            rpk topic describe "$$name" -X brokers=redpanda:9092 >/dev/null 2>&1 \
+              || rpk topic create "$$name" -p 3 -r 1 -X brokers=redpanda:9092
+          done
+        done
+    depends_on:
+      redpanda:
+        condition: service_healthy
+
+  # Web UI to look at topics, messages and consumer groups: http://localhost:8090
+  redpanda-console:
+    image: docker.redpanda.com/redpandadata/console:v2.7.2
+    environment:
+      KAFKA_BROKERS: redpanda:9092
+    ports:
+      - "8090:8080"
+    depends_on:
+      redpanda:
+        condition: service_healthy
 
 volumes:
   pgdata:
+  redpanda:
