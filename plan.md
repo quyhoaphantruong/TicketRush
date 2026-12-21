@@ -51,15 +51,15 @@ Ticket booking is good practice because the hard problems are real ones. Thousan
 ### Phase 0: Design on paper (about 1 week)
 - [x] Functional and non-functional requirements
 - [x] Capacity estimation
-- [ ] API contracts
-- [ ] Data model
-- [ ] High-level diagram
-- [ ] First ADRs: database choice, sync vs async calls between services, monorepo layout
+- [x] API contracts
+- [x] Data model
+- [x] High-level diagram
+- [ ] First ADRs: database choice, sync vs async calls between services, monorepo layout (written so far: hold sweeper, saga)
 
 Do this the way you would in a system design interview. It is the practice.
 
 ### Phase 1: Core booking, running locally
-- [ ] Build catalog, inventory and booking with `docker compose`, Postgres and Redis
+- [x] Build catalog, inventory and booking with `docker compose`, Postgres and Redis (the services run together against the compose Postgres; their Docker images are not built yet)
 - ✅ Exit test: 1,000 goroutines try to grab the same seat, and exactly one wins
 
 ### Phase 2: Async flows and the saga
