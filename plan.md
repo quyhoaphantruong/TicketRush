@@ -65,6 +65,7 @@ Do this the way you would in a system design interview. It is the practice.
 ### Phase 2: Async flows and the saga
 - [ ] Add Kafka, the outbox, payment and notification
 - [ ] Handle hold expiry and compensation (undoing earlier steps)
+- [ ] Build a small web frontend (`web/`). It needs only a few pages: event list → seat map (catalog layout + inventory availability) → hold → pay with Stripe Elements using `client_secret` → booking status page that checks `GET /bookings/{id}` every 2 seconds. The card form must run in a browser, so this is the first phase that needs a UI. Before this, curl is enough
 - ✅ Exit test: kill payment partway through a purchase. The system recovers and the seat is released or confirmed. It never stays in limbo.
 
 ### Phase 3: Kubernetes, locally
@@ -87,11 +88,12 @@ Do this the way you would in a system design interview. It is the practice.
 - [ ] Data stores: RDS Postgres and ElastiCache Redis
 - [ ] Messaging and email: SQS/SNS or self-hosted Kafka, plus SES
 - [ ] Secrets and access: Secrets Manager with External Secrets, and Pod Identity for AWS permissions
-- [ ] Delivery: S3 and CloudFront for the frontend
+- [ ] Delivery: S3 and CloudFront for the frontend built in Phase 2
 - [ ] CI/CD: GitHub Actions (signing in to AWS with OIDC instead of stored keys) and ArgoCD for GitOps
 - ✅ Exit test: `git push` deploys automatically
 
 ### Phase 6: Scale it
+- [ ] Add the waiting-room page to the frontend: users wait there until they get an admission token
 - [ ] Simulate a flash sale with a k6 load test
 - [ ] Add scaling: KEDA (scales on Kafka backlog), Karpenter (adds nodes), read replicas, cache tuning
 - [ ] Find the bottleneck, fix it, and measure again
@@ -121,6 +123,7 @@ The EKS control plane costs about $73 a month and a NAT gateway about $32 a mont
 ticketrush/
   docs/        design.md, adr/, diagrams/
   services/    gateway/ user/ catalog/ inventory/ booking/ payment/ notification/ waitingroom/
+  web/         frontend (Phase 2): event list, seat map, checkout, booking status
   pkg/         shared: outbox, otel, config, errors
   api/         proto / openapi
   deploy/      helm/ or kustomize/, argocd/
