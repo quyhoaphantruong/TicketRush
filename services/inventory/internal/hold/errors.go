@@ -14,6 +14,13 @@ var (
 	ErrActiveHoldExists = errors.New("user already has an active hold for this event")
 	// ErrIdempotencyKeyReused: same user and key, but a different event or seat set.
 	ErrIdempotencyKeyReused = errors.New("idempotency key reused with a different request")
+	// ErrHoldNotFound: no such hold, or it belongs to another user (the API answers 404 for both).
+	ErrHoldNotFound = errors.New("hold not found")
+	// ErrHoldAlreadyUsed: the hold was confirmed into a booking, so it can't be released.
+	ErrHoldAlreadyUsed = errors.New("hold already used by a booking")
+	// ErrSeatsLost: ConfirmHold could not book every seat (someone else took one after the
+	// hold expired). Nothing was booked; the booking must be refunded.
+	ErrSeatsLost = errors.New("seats lost")
 )
 
 // SeatTakenError lists the requested seats that someone else holds or has booked.

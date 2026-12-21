@@ -12,8 +12,10 @@ import (
 )
 
 const (
-	eventTypeSeatsHeld   = "SeatsHeld"
-	eventTypeHoldExpired = "HoldExpired"
+	eventTypeSeatsHeld    = "SeatsHeld"
+	eventTypeHoldExpired  = "HoldExpired"
+	eventTypeHoldReleased = "HoldReleased"
+	eventTypeSeatsBooked  = "SeatsBooked"
 )
 
 // envelope is the shape of every message this service puts on Kafka.
@@ -41,6 +43,14 @@ type holdExpiredPayload struct {
 	SeatIDs []uuid.UUID `json:"seat_ids"`
 }
 
+type seatsBookedPayload struct {
+	HoldID    uuid.UUID   `json:"hold_id"`
+	BookingID uuid.UUID   `json:"booking_id"`
+	UserID    uuid.UUID   `json:"user_id"`
+	EventID   uuid.UUID   `json:"event_id"`
+	SeatIDs   []uuid.UUID `json:"seat_ids"`
+}
+
 // insertSeatsHeld writes the SeatsHeld event in the hold's transaction (transactional outbox):
 // the event exists if and only if the hold commits.
 func insertSeatsHeld(ctx context.Context, q *db.Queries, sh db.SeatHold) error {
@@ -61,6 +71,28 @@ func insertHoldExpired(ctx context.Context, q *db.Queries, sh db.SeatHold) error
 		UserID:  sh.UserID,
 		EventID: sh.EventID,
 		SeatIDs: sh.SeatIds,
+	})
+}
+
+// insertHoldReleased writes the HoldReleased event when the user gives a hold up early
+// (DELETE /holds/{id}). Same payload as HoldExpired: the seats are free again.
+func insertHoldReleased(ctx context.Context, q *db.Queries, sh db.SeatHold) error {
+	return insertOutbox(ctx, q, eventTypeHoldReleased, sh.ID, holdExpiredPayload{
+		HoldID:  sh.ID,
+		UserID:  sh.UserID,
+		EventID: sh.EventID,
+		SeatIDs: sh.SeatIds,
+	})
+}
+
+// insertSeatsBooked writes the SeatsBooked event when ConfirmHold books the seats.
+func insertSeatsBooked(ctx context.Context, q *db.Queries, sh db.SeatHold, bookingID uuid.UUID) error {
+	return insertOutbox(ctx, q, eventTypeSeatsBooked, sh.ID, seatsBookedPayload{
+		HoldID:    sh.ID,
+		BookingID: bookingID,
+		UserID:    sh.UserID,
+		EventID:   sh.EventID,
+		SeatIDs:   sh.SeatIds,
 	})
 }
 

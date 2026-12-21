@@ -13,6 +13,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/availability"
 	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/hold"
 	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/httpapi"
 )
@@ -52,7 +53,7 @@ func run(log *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           httpapi.NewRouter(hold.NewService(pool), log),
+		Handler:           httpapi.NewRouter(hold.NewService(pool), availability.NewService(pool), log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

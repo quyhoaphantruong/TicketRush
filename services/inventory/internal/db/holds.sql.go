@@ -196,3 +196,42 @@ func (q *Queries) GetHoldByIdempotencyKey(ctx context.Context, arg GetHoldByIdem
 	)
 	return i, err
 }
+
+const getHoldForUpdate = `-- name: GetHoldForUpdate :one
+SELECT id, user_id, event_id, seat_ids, status, idempotency_key, expires_at, created_at, updated_at FROM seat_holds WHERE id = $1 FOR UPDATE
+`
+
+// DELETE /holds/{id} and ConfirmHold lock the hold row first, then its tickets
+// (the same order as POST /holds), so they never deadlock each other.
+func (q *Queries) GetHoldForUpdate(ctx context.Context, id uuid.UUID) (SeatHold, error) {
+	row := q.db.QueryRow(ctx, getHoldForUpdate, id)
+	var i SeatHold
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.EventID,
+		&i.SeatIds,
+		&i.Status,
+		&i.IdempotencyKey,
+		&i.ExpiresAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const markHoldConfirmed = `-- name: MarkHoldConfirmed :execrows
+UPDATE seat_holds
+SET status = 'CONFIRMED', updated_at = now()
+WHERE id = $1 AND status <> 'CONFIRMED'
+`
+
+// ConfirmHold, after ConfirmTickets got every seat. Also works for a late payment whose hold is
+// already EXPIRED or RELEASED. 0 rows means it was CONFIRMED before: a retry, so no new event.
+func (q *Queries) MarkHoldConfirmed(ctx context.Context, id uuid.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, markHoldConfirmed, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
