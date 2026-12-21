@@ -276,6 +276,30 @@ services:
         condition: service_started
   # ---- end notification -----------------------------------------------------
 
+  # ---- web: frontend dev server (Phase 2) -------------------------------------
+  # React + Vite at http://localhost:5173. The dev server proxies /catalog-api,
+  # /inventory-api and /booking-api to the services (no gateway yet); see web/README.md.
+  # Stripe: export VITE_STRIPE_PUBLISHABLE_KEY=pk_test_... before `up` (test key only).
+  web:
+    profiles: ["app"]
+    build: ./web
+    environment:
+      CATALOG_URL: http://catalog:8080
+      INVENTORY_URL: http://inventory:8080
+      BOOKING_URL: http://booking:8080
+      VITE_STRIPE_PUBLISHABLE_KEY: ${VITE_STRIPE_PUBLISHABLE_KEY:-}
+      VITE_DEV_FAKE_PAYMENTS: ${VITE_DEV_FAKE_PAYMENTS:-false}
+    ports:
+      - "5173:5173"
+    depends_on:
+      catalog:
+        condition: service_started
+      inventory:
+        condition: service_started
+      booking:
+        condition: service_started
+  # ---- end web ------------------------------------------------------------------
+
 volumes:
   pgdata:
   redpanda:
