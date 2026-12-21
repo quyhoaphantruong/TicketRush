@@ -36,13 +36,26 @@ Owns tickets (one per seat per event) and seat holds. Its job is to make sure no
 
 ## Run it
 
-Install Go, [sqlc](https://docs.sqlc.dev) and Docker, then:
+Postgres runs only in the docker compose container. From the repo root:
 
 ```
-sqlc generate
-docker run -d --name inventory-db -e POSTGRES_PASSWORD=dev -p 5432:5432 postgres:16
-migrate -path db/migrations -database "postgres://postgres:dev@localhost:5432/postgres?sslmode=disable" up
+docker compose up -d                          # postgres + migrations + seed data
+docker compose --profile app up -d --build    # also run this service on :8080
 ```
+
+## Test
+
+The tests use the same Postgres container. Each test package creates its own
+`inventory_test_<pid>` database and drops it afterwards, so your dev data is safe.
+
+```
+docker compose up -d postgres                 # from the repo root
+cd services/inventory && go test ./...
+```
+
+Set `TEST_DATABASE_URL` to use a different server.
+
+To regenerate `internal/db` after changing SQL, install [sqlc](https://docs.sqlc.dev) and run `sqlc generate`.
 
 ## Known issues (TODO)
 

@@ -1,11 +1,19 @@
-// Package testdb runs a real PostgreSQL 16 for integration tests, without Docker.
+// Package testdb gives integration tests a real PostgreSQL: the one from docker compose.
+//
+// Start Postgres first, from the repo root:
+//
+//	docker compose up -d postgres
+//
+// Each test binary (package) creates its own throwaway database, applies the
+// migrations, and drops it when done, so the dev "inventory" database is never touched.
+// Set TEST_DATABASE_URL to use another server; it must point at a database the user
+// can connect to (e.g. "postgres") and the user needs CREATEDB.
 //
 // Use it from TestMain:
 //
 //	func TestMain(m *testing.M) { os.Exit(testdb.Start(m)) }
 //
-// One Postgres runs per test binary (per package). Each test seeds its own event
-// with SeedEvent, so tests can share the database without interfering.
+// Each test seeds its own event with SeedEvent, so tests can share the database without interfering.
 package testdb
 
 import (
@@ -14,35 +22,33 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"testing"
-	"time"
 
-	embeddedpostgres "github.com/fergusstrange/embedded-postgres"
 	"github.com/golang-migrate/migrate/v4"
 	_ "github.com/golang-migrate/migrate/v4/database/pgx/v5"
 	"github.com/golang-migrate/migrate/v4/source/iofs"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/quyhoaphantruong/TicketRush/services/inventory/internal/db"
 )
 
-const (
-	user     = "postgres"
-	password = "postgres"
-	database = "inventory"
-)
+// defaultAdminURL matches the dev-only credentials in docker-compose.yml.
+const defaultAdminURL = "postgres://ticketrush:ticketrush@localhost:5432/postgres?sslmode=disable"
 
 var (
 	pool *pgxpool.Pool
 	dsn  string
 )
 
-// Start starts Postgres, applies the migrations, runs the tests and stops Postgres.
+// Start creates the test database, applies the migrations, runs the tests and drops the database.
 // It returns the exit code for os.Exit.
 func Start(m *testing.M) int {
 	stop, err := start()
@@ -58,64 +64,75 @@ func Start(m *testing.M) int {
 }
 
 func start() (stop func() error, err error) {
-	port, err := freePort()
-	if err != nil {
-		return nil, fmt.Errorf("free port: %w", err)
+	ctx := context.Background()
+	adminURL := os.Getenv("TEST_DATABASE_URL")
+	if adminURL == "" {
+		adminURL = defaultAdminURL
 	}
-	runtimeDir, err := os.MkdirTemp("", "ticketrush-inventory-pg-")
+	admin, err := pgx.Connect(ctx, adminURL)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("connect to %s (is `docker compose up -d postgres` running?): %w", redact(adminURL), err)
 	}
 
-	var logs bytes.Buffer
-	pg := embeddedpostgres.NewDatabase(embeddedpostgres.DefaultConfig().
-		Version(embeddedpostgres.V16).
-		Port(uint32(port)).
-		Username(user).
-		Password(password).
-		Database(database).
-		RuntimePath(runtimeDir).
-		DataPath(filepath.Join(runtimeDir, "data")).
-		StartTimeout(2 * time.Minute).
-		StartParameters(map[string]string{
-			"max_connections": "200",
-			// Throwaway data: durability only slows the tests down.
-			"fsync":              "off",
-			"synchronous_commit": "off",
-			"full_page_writes":   "off",
-		}).
-		Logger(&logs))
-	if err := pg.Start(); err != nil {
-		os.RemoveAll(runtimeDir)
-		return nil, fmt.Errorf("start postgres: %w\n%s", err, logs.String())
+	// One database per test binary: `go test ./...` runs packages in parallel.
+	name := fmt.Sprintf("inventory_test_%d", os.Getpid())
+	ident := pgx.Identifier{name}.Sanitize()
+	if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+ident+" WITH (FORCE)"); err != nil {
+		admin.Close(ctx)
+		return nil, fmt.Errorf("drop old test database: %w", err)
+	}
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+ident); err != nil {
+		admin.Close(ctx)
+		return nil, fmt.Errorf("create test database: %w", err)
 	}
 	stop = func() error {
 		if pool != nil {
 			pool.Close()
 		}
-		err := pg.Stop()
-		os.RemoveAll(runtimeDir)
+		_, err := admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+ident+" WITH (FORCE)")
+		admin.Close(context.Background())
 		return err
 	}
 
-	dsn = fmt.Sprintf("postgres://%s:%s@localhost:%d/%s?sslmode=disable", user, password, port, database)
+	cfg, err := pgx.ParseConfig(adminURL)
+	if err != nil {
+		stop()
+		return nil, err
+	}
+	u := url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(cfg.User, cfg.Password),
+		Host:     net.JoinHostPort(cfg.Host, strconv.Itoa(int(cfg.Port))),
+		Path:     "/" + name,
+		RawQuery: "sslmode=disable",
+	}
+	dsn = u.String()
 	if err := migrateUp(dsn); err != nil {
 		stop()
 		return nil, err
 	}
 
-	cfg, err := pgxpool.ParseConfig(dsn)
+	poolCfg, err := pgxpool.ParseConfig(dsn)
 	if err != nil {
 		stop()
 		return nil, err
 	}
-	cfg.MaxConns = 50
-	pool, err = pgxpool.NewWithConfig(context.Background(), cfg)
+	poolCfg.MaxConns = 50
+	pool, err = pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		stop()
 		return nil, err
 	}
 	return stop, nil
+}
+
+// redact hides the password in a connection string for error messages.
+func redact(s string) string {
+	u, err := url.Parse(s)
+	if err != nil {
+		return "TEST_DATABASE_URL"
+	}
+	return u.Redacted()
 }
 
 func migrateUp(dsn string) error {
@@ -141,20 +158,11 @@ func migrateUp(dsn string) error {
 	return nil
 }
 
-func freePort() (int, error) {
-	l, err := net.Listen("tcp", "127.0.0.1:0")
-	if err != nil {
-		return 0, err
-	}
-	defer l.Close()
-	return l.Addr().(*net.TCPAddr).Port, nil
-}
-
 // Pool returns the shared pool (MaxConns 50). Don't close it.
 func Pool(t testing.TB) *pgxpool.Pool {
 	t.Helper()
 	if pool == nil {
-		t.Fatal("testdb: Postgres is not running; call testdb.Start from TestMain")
+		t.Fatal("testdb: no test database; call testdb.Start from TestMain")
 	}
 	return pool
 }
@@ -163,7 +171,7 @@ func Pool(t testing.TB) *pgxpool.Pool {
 func DSN(t testing.TB) string {
 	t.Helper()
 	if dsn == "" {
-		t.Fatal("testdb: Postgres is not running; call testdb.Start from TestMain")
+		t.Fatal("testdb: no test database; call testdb.Start from TestMain")
 	}
 	return dsn
 }
