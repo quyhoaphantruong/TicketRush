@@ -1,0 +1,16 @@
+# `buf generate` writes Go into gen/. Needs protoc-gen-go and protoc-gen-connect-go
+# on PATH (see README.md).
+version: v2
+managed:
+  enabled: true
+  override:
+    - file_option: go_package_prefix
+      value: github.com/quyhoaphantruong/TicketRush/api/gen
+plugins:
+  - local: protoc-gen-go
+    out: gen
+    opt: paths=source_relative
+  - local: protoc-gen-connect-go
+    out: gen
+    opt: paths=source_relative
+clean: true

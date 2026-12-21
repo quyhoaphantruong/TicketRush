@@ -64,7 +64,7 @@ func insertSeatsHeld(ctx context.Context, q *db.Queries, sh db.SeatHold) error {
 }
 
 // insertHoldExpired writes the HoldExpired event in the same transaction that expires the hold.
-// The sweeper will use it too, so both paths publish the same shape.
+// POST /holds (a user's own stale hold) and the sweeper both use it, so both publish the same shape.
 func insertHoldExpired(ctx context.Context, q *db.Queries, sh db.SeatHold) error {
 	return insertOutbox(ctx, q, eventTypeHoldExpired, sh.ID, holdExpiredPayload{
 		HoldID:  sh.ID,

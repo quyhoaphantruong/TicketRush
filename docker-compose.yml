@@ -2,10 +2,10 @@
 #
 #   docker compose up -d                          # infra only: postgres + migrations + seed
 #   docker compose up -d postgres                 # just postgres, enough for `go test ./...`
-#   docker compose --profile app up -d --build    # also build and run the inventory service
+#   docker compose --profile app up -d --build    # also build and run the services
 #   docker compose --profile app down             # stop everything (add -v to wipe the data)
 #
-# See services/inventory/README.md for curl examples.
+# See the README.md in each services/<name>/ folder for curl examples.
 
 name: ticketrush
 
@@ -61,20 +61,119 @@ services:
 
   inventory:
     profiles: ["app"]
-    build: ./services/inventory
+    build:
+      # Repo root, because the service needs the shared api/ module.
+      # services/inventory/Dockerfile.dockerignore keeps the context small.
+      context: .
+      dockerfile: services/inventory/Dockerfile
     environment:
       DATABASE_URL: postgres://ticketrush:ticketrush@postgres:5432/inventory?sslmode=disable
       PORT: "8080"
+      INTERNAL_PORT: "9090"
     ports:
-      - "8080:8080"
+      - "8080:8080" # public REST API
+      - "9090:9090" # internal connect/gRPC API (booking -> inventory)
     depends_on:
       inventory-migrate:
         condition: service_completed_successfully
       inventory-seed:
         condition: service_completed_successfully
 
+  # Catalog's cache (later also rate limiting). Cache only, so no volume: losing it is fine.
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # One-shot: applies the catalog schema, then exits.
+  catalog-migrate:
+    image: migrate/migrate:v4.18.1
+    command:
+      - -path=/migrations
+      - -database=postgres://ticketrush:ticketrush@postgres:5432/catalog?sslmode=disable
+      - up
+    volumes:
+      - ./services/catalog/db/migrations:/migrations:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  # One-shot: the venue, its 100 seats and the event that inventory-seed sells tickets for.
+  catalog-seed:
+    image: postgres:16-alpine
+    command: ["psql", "-v", "ON_ERROR_STOP=1", "-f", "/seed.sql"]
+    environment:
+      PGHOST: postgres
+      PGUSER: ticketrush
+      PGPASSWORD: ticketrush
+      PGDATABASE: catalog
+    volumes:
+      - ./services/catalog/db/seed.sql:/seed.sql:ro
+    depends_on:
+      catalog-migrate:
+        condition: service_completed_successfully
+
+  catalog:
+    profiles: ["app"]
+    build: ./services/catalog
+    environment:
+      DATABASE_URL: postgres://ticketrush:ticketrush@postgres:5432/catalog?sslmode=disable
+      REDIS_URL: redis://redis:6379/0
+      CACHE_TTL: 5m
+      PORT: "8080"
+    ports:
+      - "8081:8080"
+    depends_on:
+      catalog-migrate:
+        condition: service_completed_successfully
+      catalog-seed:
+        condition: service_completed_successfully
+      # Not required (the service runs without Redis), but start it first so the cache works.
+      redis:
+        condition: service_started
+
+  # One-shot: applies the booking schema, then exits.
+  booking-migrate:
+    image: migrate/migrate:v4.18.1
+    command:
+      - -path=/migrations
+      - -database=postgres://ticketrush:ticketrush@postgres:5432/booking?sslmode=disable
+      - up
+    volumes:
+      - ./services/booking/db/migrations:/migrations:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  booking:
+    profiles: ["app"]
+    build:
+      # Repo root, because the service needs the shared api/ module.
+      # services/booking/Dockerfile.dockerignore keeps the context small.
+      context: .
+      dockerfile: services/booking/Dockerfile
+    environment:
+      DATABASE_URL: postgres://ticketrush:ticketrush@postgres:5432/booking?sslmode=disable
+      INVENTORY_URL: http://inventory:9090 # inventory's internal gRPC port
+      PORT: "8080"
+      REDRIVE_INTERVAL: 5s
+      # DEV ONLY: payments are faked in memory (Phase 1) and POST /dev/bookings/{id}/pay
+      # plays a successful payment. Never set this outside local development.
+      DEV_FAKE_PAYMENTS: "true"
+    ports:
+      - "8082:8080"
+    depends_on:
+      booking-migrate:
+        condition: service_completed_successfully
+      inventory:
+        condition: service_started
+
   # Later phases:
-  # redis:     # seat-map cache, rate limiting
   # redpanda:  # Kafka-compatible broker for the outbox relay
 
 volumes:
