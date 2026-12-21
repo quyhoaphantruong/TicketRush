@@ -1,0 +1,4 @@
+DROP TABLE IF EXISTS processed_messages;
+DROP TABLE IF EXISTS outbox;
+DROP TABLE IF EXISTS refunds;
+DROP TABLE IF EXISTS payments;
