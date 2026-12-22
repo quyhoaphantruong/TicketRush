@@ -4,6 +4,9 @@
 #
 # Allow-list: ignore everything, then add back what `go build` needs.
 *
+!api/go.mod
+!api/go.sum
+!api/gen/
 !pkg/
 !services/notification/go.mod
 !services/notification/go.sum

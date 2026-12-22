@@ -53,8 +53,32 @@ func (f *fakeMailer) count() int {
 	return len(f.sent)
 }
 
+// fakeDirectory knows every user except the ones in unknown; err fails every lookup.
+type fakeDirectory struct {
+	unknown map[uuid.UUID]bool
+	err     error
+}
+
+func (f fakeDirectory) Lookup(_ context.Context, id uuid.UUID) (Recipient, error) {
+	if f.err != nil {
+		return Recipient{}, f.err
+	}
+	if f.unknown[id] {
+		return Recipient{}, ErrUnknownUser
+	}
+	return addressOf(id), nil
+}
+
+func addressOf(id uuid.UUID) Recipient {
+	return Recipient{Email: "u-" + id.String()[:8] + "@example.com", Username: "u-" + id.String()[:8]}
+}
+
 func newNotifier(t *testing.T, m mailer.Mailer) *Notifier {
-	return New(testdb.Pool(t), m, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return newNotifierWith(t, m, fakeDirectory{})
+}
+
+func newNotifierWith(t *testing.T, m mailer.Mailer, d Directory) *Notifier {
+	return New(testdb.Pool(t), m, d, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 func message(t *testing.T, typ string, p Payload) consume.Message {
@@ -98,12 +122,12 @@ func TestHandleSendsAndRecords(t *testing.T) {
 	if fm.count() != 1 {
 		t.Fatalf("sent %d emails, want 1", fm.count())
 	}
-	if got := fm.sent[0]; got.ID != m.EventID.String() || got.To != Recipient(p.UserID) {
+	if got := fm.sent[0]; got.ID != m.EventID.String() || got.To != addressOf(p.UserID).Email {
 		t.Fatalf("sent %+v", got)
 	}
 	rows := logged(t, p.BookingID)
 	if len(rows) != 1 || rows[0].MessageID != m.EventID || rows[0].EventType != EventBookingConfirmed ||
-		rows[0].Recipient != Recipient(p.UserID) || rows[0].Subject != fm.sent[0].Subject {
+		rows[0].Recipient != addressOf(p.UserID).Email || rows[0].Subject != fm.sent[0].Subject {
 		t.Fatalf("notifications = %+v", rows)
 	}
 }
@@ -222,5 +246,34 @@ func TestHandleBadPayload(t *testing.T) {
 	}
 	if fm.count() != 0 {
 		t.Fatalf("sent %d emails", fm.count())
+	}
+}
+
+func TestHandleUnknownUserIsSkipped(t *testing.T) {
+	fm := &fakeMailer{}
+	p := freshPayload()
+	n := newNotifierWith(t, fm, fakeDirectory{unknown: map[uuid.UUID]bool{p.UserID: true}})
+	if err := n.Handle(context.Background(), message(t, EventBookingConfirmed, p)); err != nil {
+		t.Fatalf("unknown user: %v, want nil (skip, no DLQ)", err)
+	}
+	if fm.count() != 0 || len(logged(t, p.BookingID)) != 0 {
+		t.Fatal("sent or recorded an email for an unknown user")
+	}
+}
+
+func TestHandleUserServiceDownIsRetried(t *testing.T) {
+	fm := &fakeMailer{}
+	p := freshPayload()
+	m := message(t, EventBookingConfirmed, p)
+	down := newNotifierWith(t, fm, fakeDirectory{err: errors.New("unavailable: connection refused")})
+	if err := down.Handle(context.Background(), m); err == nil {
+		t.Fatal("user service down: want an error so the consumer retries")
+	}
+	// Nothing was marked processed, so the retry sends the email.
+	if err := newNotifier(t, fm).Handle(context.Background(), m); err != nil {
+		t.Fatal(err)
+	}
+	if fm.count() != 1 {
+		t.Fatalf("sent %d emails, want 1", fm.count())
 	}
 }

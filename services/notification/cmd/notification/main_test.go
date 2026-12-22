@@ -8,6 +8,7 @@ func TestLoadConfig(t *testing.T) {
 	t.Setenv("SMTP_ADDR", "")
 	t.Setenv("MAIL_FROM", "")
 	t.Setenv("PORT", "")
+	t.Setenv("USER_URL", "http://user:9090")
 	c, err := loadConfig()
 	if err != nil {
 		t.Fatal(err)
@@ -21,6 +22,11 @@ func TestLoadConfig(t *testing.T) {
 		t.Fatal("no KAFKA_BROKERS: want an error")
 	}
 	t.Setenv("KAFKA_BROKERS", "a:9092")
+	t.Setenv("USER_URL", "")
+	if _, err := loadConfig(); err == nil {
+		t.Fatal("no USER_URL: want an error")
+	}
+	t.Setenv("USER_URL", "http://user:9090")
 	t.Setenv("DATABASE_URL", "")
 	if _, err := loadConfig(); err == nil {
 		t.Fatal("no DATABASE_URL: want an error")

@@ -83,15 +83,18 @@ func TestRenderEveryEventType(t *testing.T) {
 			if c.edit != nil {
 				c.edit(&p)
 			}
-			m, err := Render(c.typ, msgID, p)
+			m, err := Render(c.typ, msgID, p, sampleTo)
 			if err != nil {
 				t.Fatal(err)
 			}
 			if m.Subject != c.subject {
 				t.Errorf("subject %q, want %q", m.Subject, c.subject)
 			}
-			if m.To != "9f000000-0000-4000-8000-000000000001@example.test" {
+			if m.To != "hoa@example.com" {
 				t.Errorf("to %q", m.To)
+			}
+			if !strings.HasPrefix(m.Text, "Hi hoa,\n\n") || !strings.Contains(m.HTML, "<p>Hi hoa,</p>") {
+				t.Errorf("no greeting:\n%s\n%s", m.Text, m.HTML)
 			}
 			if m.ID != msgID.String() {
 				t.Errorf("id %q, want the Kafka event_id", m.ID)
@@ -121,7 +124,7 @@ func TestRenderEveryEventType(t *testing.T) {
 func TestRenderEscapesHTML(t *testing.T) {
 	p := samplePayload()
 	p.Currency = `<script>alert(1)</script>`
-	m, err := Render(EventBookingConfirmed, uuid.New(), p)
+	m, err := Render(EventBookingConfirmed, uuid.New(), p, sampleTo)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,6 +133,26 @@ func TestRenderEscapesHTML(t *testing.T) {
 	}
 	if !strings.Contains(m.HTML, "&lt;SCRIPT&gt;") {
 		t.Fatalf("want the escaped value in the html:\n%s", m.HTML)
+	}
+}
+
+var sampleTo = Recipient{Email: "hoa@example.com", Username: "hoa"}
+
+func TestRenderGreetingAndRecipient(t *testing.T) {
+	m, err := Render(EventBookingExpired, uuid.New(), samplePayload(), Recipient{Email: "x@example.com"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(m.Text, "Hi,\n\n") || !strings.Contains(m.HTML, "<p>Hi,</p>") {
+		t.Fatalf("greeting without a username:\n%s\n%s", m.Text, m.HTML)
+	}
+	// A username is user input: escaped in HTML like everything else.
+	m, err = Render(EventBookingExpired, uuid.New(), samplePayload(), Recipient{Email: "x@example.com", Username: "<b>x</b>"})
+	if err != nil || strings.Contains(m.HTML, "<b>x</b>") {
+		t.Fatalf("username not escaped: %v\n%s", err, m.HTML)
+	}
+	if _, err := Render(EventBookingExpired, uuid.New(), samplePayload(), Recipient{}); err == nil {
+		t.Fatal("Render with no address: want an error")
 	}
 }
 
@@ -144,7 +167,7 @@ func TestHandles(t *testing.T) {
 			t.Errorf("%s: want skipped", typ)
 		}
 	}
-	if _, err := Render("SeatsHeld", uuid.New(), samplePayload()); err == nil {
+	if _, err := Render("SeatsHeld", uuid.New(), samplePayload(), sampleTo); err == nil {
 		t.Fatal("Render of an unknown type: want an error")
 	}
 }

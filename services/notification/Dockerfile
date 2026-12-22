@@ -1,5 +1,5 @@
 # Build from the repo root, not this folder: the service imports the shared
-# pkg/ module (replace ../../pkg in go.mod), which lives outside it.
+# api/ and pkg/ modules (replace ../../api and ../../pkg in go.mod), which live outside it.
 #
 #   docker build -f services/notification/Dockerfile .
 #
@@ -8,16 +8,18 @@
 # ---- Build stage ----------------------------------------------------------
 FROM golang:1.27.5-alpine AS build
 
-# Same layout as the repo, so ../../pkg resolves to /src/pkg.
+# Same layout as the repo, so ../../api and ../../pkg resolve to /src/api and /src/pkg.
 WORKDIR /src/services/notification
 
 # Copy only go.mod/go.sum first: this layer (the dependency download) is reused
 # from cache until the dependencies change, not on every code change.
+COPY api/go.mod api/go.sum /src/api/
 COPY pkg/go.mod pkg/go.sum /src/pkg/
 COPY services/notification/go.mod services/notification/go.sum ./
 RUN --mount=type=cache,target=/go/pkg/mod \
     go mod download
 
+COPY api/gen/ /src/api/gen/
 COPY pkg/ /src/pkg/
 COPY services/notification/cmd/ ./cmd/
 COPY services/notification/internal/ ./internal/

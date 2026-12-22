@@ -77,9 +77,16 @@ func mustParse() map[string]tmplSet {
 	return out
 }
 
+// Recipient is who an email goes to: the booking's user, as the user service knows them.
+type Recipient struct {
+	Email    string
+	Username string
+}
+
 // emailData is what the templates see.
 type emailData struct {
 	Subject   string
+	Username  string
 	BookingID string
 	ShortID   string // first 8 characters of the booking ID, for subjects
 	EventID   string
@@ -95,14 +102,18 @@ func Handles(eventType string) bool {
 	return ok
 }
 
-// Render builds the email for one event. messageID is the Kafka event_id; it becomes the
-// email's Message-ID.
-func Render(eventType string, messageID uuid.UUID, p Payload) (mailer.Message, error) {
+// Render builds the email for one event to one recipient. messageID is the Kafka event_id;
+// it becomes the email's Message-ID.
+func Render(eventType string, messageID uuid.UUID, p Payload, to Recipient) (mailer.Message, error) {
 	t, ok := templates[eventType]
 	if !ok {
 		return mailer.Message{}, fmt.Errorf("no template for %s", eventType)
 	}
+	if to.Email == "" {
+		return mailer.Message{}, fmt.Errorf("render %s: no recipient address", eventType)
+	}
 	d := emailData{
+		Username:  to.Username,
 		BookingID: p.BookingID.String(),
 		ShortID:   p.BookingID.String()[:8],
 		EventID:   p.EventID.String(),
@@ -124,21 +135,19 @@ func Render(eventType string, messageID uuid.UUID, p Payload) (mailer.Message, e
 	}
 	return mailer.Message{
 		ID:      messageID.String(),
-		To:      Recipient(p.UserID),
+		To:      to.Email,
 		Subject: d.Subject,
-		Text:    tidy(text.String()),
+		Text:    tidy(greeting(to.Username) + text.String()),
 		HTML:    html.String(),
 	}, nil
 }
 
-// Recipient is the email address for a user.
-//
-// TODO(phase 3): there is no user service yet, so there is no real address. Look it up
-// from the user service (or carry it in the booking event) once users exist. Until then
-// every email goes to <user_id>@example.test (a reserved domain: nothing is ever delivered
-// there, and Mailpit catches it locally).
-func Recipient(userID uuid.UUID) string {
-	return userID.String() + "@example.test"
+// greeting opens the plain-text email ("Hi hoa,"). The HTML layout has its own.
+func greeting(username string) string {
+	if username == "" {
+		return "Hi,\n\n"
+	}
+	return "Hi " + username + ",\n\n"
 }
 
 // FormatMoney writes minor units as "12.50 USD". Every currency booking uses today has two

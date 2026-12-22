@@ -15,11 +15,16 @@
 // Holding the transaction open during the send also means the processed_messages row is
 // locked: a second delivery of the same message (another pod, after a rebalance) waits on
 // TryMarkProcessed and then sees 0 rows, instead of sending a second email in parallel.
+//
+// The address comes from the user service (Directory), looked up before the transaction
+// starts. If the user service is down, Handle returns an error: the consumer retries, then
+// sends the message to the DLQ. A user the service doesn't know is skipped (see Handle).
 package notify
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"time"
@@ -32,17 +37,27 @@ import (
 	"github.com/quyhoaphantruong/TicketRush/services/notification/internal/mailer"
 )
 
+// ErrUnknownUser: the user service has no user with this ID.
+var ErrUnknownUser = errors.New("unknown user")
+
+// Directory finds a user's address. userclient.Client implements it with the user
+// service's GetUser (docs/adr/auth.md).
+type Directory interface {
+	Lookup(ctx context.Context, userID uuid.UUID) (Recipient, error)
+}
+
 // Notifier handles booking events.
 type Notifier struct {
 	pool        *pgxpool.Pool
 	mail        mailer.Mailer
+	users       Directory
 	log         *slog.Logger
 	sendTimeout time.Duration
 }
 
 // New returns a Notifier. The send timeout bounds how long a transaction stays open.
-func New(pool *pgxpool.Pool, m mailer.Mailer, log *slog.Logger) *Notifier {
-	return &Notifier{pool: pool, mail: m, log: log, sendTimeout: 15 * time.Second}
+func New(pool *pgxpool.Pool, m mailer.Mailer, users Directory, log *slog.Logger) *Notifier {
+	return &Notifier{pool: pool, mail: m, users: users, log: log, sendTimeout: 15 * time.Second}
 }
 
 // Handle is the consume.Handler for booking.events. An error means "not sent": the
@@ -58,11 +73,23 @@ func (n *Notifier) Handle(ctx context.Context, m consume.Message) error {
 	if p.BookingID == uuid.Nil || p.UserID == uuid.Nil {
 		return fmt.Errorf("%s %s has no booking_id or user_id", m.EventType, m.EventID)
 	}
-	msg, err := Render(m.EventType, m.EventID, p)
+	log := n.log.With("event_type", m.EventType, "event_id", m.EventID, "booking_id", p.BookingID)
+
+	// Outside the transaction: no row stays locked while we wait on the user service.
+	to, err := n.users.Lookup(ctx, p.UserID)
+	if errors.Is(err, ErrUnknownUser) {
+		// Retrying won't make the user appear: bookings made before Phase 2b (or with a
+		// made-up X-User-ID straight to booking) have no account. Skip, don't DLQ.
+		log.Warn("no such user, email not sent", "user_id", p.UserID)
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("look up user %s: %w", p.UserID, err)
+	}
+	msg, err := Render(m.EventType, m.EventID, p, to)
 	if err != nil {
 		return err
 	}
-	log := n.log.With("event_type", m.EventType, "event_id", m.EventID, "booking_id", p.BookingID)
 
 	tx, err := n.pool.Begin(ctx)
 	if err != nil {
@@ -100,6 +127,7 @@ func (n *Notifier) Handle(ctx context.Context, m consume.Message) error {
 	if err := tx.Commit(recordCtx); err != nil {
 		return fmt.Errorf("commit: %w", err)
 	}
-	log.Info("email sent", "to", msg.To)
+	// The user ID, not the address: logs are kept and searched widely, addresses are personal data.
+	log.Info("email sent", "user_id", p.UserID)
 	return nil
 }

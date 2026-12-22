@@ -3,9 +3,11 @@ module github.com/quyhoaphantruong/TicketRush/services/notification
 go 1.27.5
 
 require (
+	connectrpc.com/connect v1.21.1
 	github.com/golang-migrate/migrate/v4 v4.20.1
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
+	github.com/quyhoaphantruong/TicketRush/api v0.0.0-00010101000000-000000000000
 	github.com/quyhoaphantruong/TicketRush/pkg v0.0.0
 )
 
@@ -20,6 +22,9 @@ require (
 	github.com/twmb/franz-go/pkg/kmsg v1.15.2 // indirect
 	golang.org/x/sync v0.22.0 // indirect
 	golang.org/x/text v0.41.0 // indirect
+	google.golang.org/protobuf v1.36.12 // indirect
 )
+
+replace github.com/quyhoaphantruong/TicketRush/api => ../../api
 
 replace github.com/quyhoaphantruong/TicketRush/pkg => ../../pkg

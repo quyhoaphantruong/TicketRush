@@ -54,7 +54,12 @@ Truly exactly-once is not possible here: SMTP can't take part in a Postgres tran
 
 ## Recipient
 
-> **TODO (user service):** there is no user service yet, so the service doesn't know any real address. Every email goes to `<user_id>@example.test` (`notify.Recipient`). `example.test` is a reserved domain, so nothing can be delivered by mistake, and Mailpit catches it locally. Once users exist, look the address up (or carry it in the booking event).
+Before sending, the handler asks the user service for the booking's user (`user.v1.UserService/GetUser` on `USER_URL`, the user service's internal port; `internal/userclient`). The email goes to their address and starts with "Hi <username>,". See [docs/adr/auth.md](../../docs/adr/auth.md).
+
+- **Outside the transaction:** the lookup happens before `TryMarkProcessed`, so no row stays locked while we wait on another service.
+- **User service down or slow:** the client retries `UNAVAILABLE` 3 times (2 s each), then `Handle` returns an error. The consumer retries the message and finally sends it to `booking.events.dlq`. Nothing was marked processed, so a replay from the DLQ sends the email.
+- **Unknown user (`NOT_FOUND`):** logged as a warning and skipped, not sent to the DLQ: retrying can't make the user appear. This happens for bookings made with a made-up `X-User-ID` straight to booking (the chaos test, the practice exercises), or before Phase 2b.
+- **The log line** says `user_id`, never the address: logs are kept and searched widely. The `notifications` table does keep the address, for support.
 
 ## Tables
 
@@ -82,7 +87,7 @@ docker compose exec postgres psql -U ticketrush -d postgres -c 'CREATE DATABASE 
 docker compose up notification-migrate
 ```
 
-The image builds from the repo root, because it needs the shared `pkg/` module: `docker build -f services/notification/Dockerfile .`.
+The image builds from the repo root, because it needs the shared `api/` and `pkg/` modules: `docker build -f services/notification/Dockerfile .`.
 
 | Env | Default | |
 |---|---|---|
@@ -90,6 +95,7 @@ The image builds from the repo root, because it needs the shared `pkg/` module: 
 | `KAFKA_BROKERS` | required | e.g. `redpanda:9092`. Consumer group `notification`, topic `booking.events` |
 | `SMTP_ADDR` | `localhost:1025` | SMTP server, no auth, no TLS (Mailpit) |
 | `MAIL_FROM` | `TicketRush <no-reply@ticketrush.local>` | `From` header and envelope sender |
+| `USER_URL` | required | The user service's internal API, e.g. `http://user:9090` (compose) or `http://localhost:9094` from the host |
 | `PORT` | `8080` | `GET /healthz` (compose maps it to `localhost:8086`) |
 
 ## Test

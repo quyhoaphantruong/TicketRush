@@ -1,7 +1,8 @@
 // Command notification sends an email for every BookingConfirmed, BookingCancelled,
 // BookingExpired and BookingRefunded event on booking.events. It reads Kafka at
 // KAFKA_BROKERS, sends over SMTP at SMTP_ADDR (Mailpit locally) and dedupes in its own
-// database (DATABASE_URL). GET /healthz on PORT (default 8080).
+// database (DATABASE_URL). The address comes from the user service's internal API at
+// USER_URL (e.g. http://user:9090). GET /healthz on PORT (default 8080).
 package main
 
 import (
@@ -21,6 +22,7 @@ import (
 	"github.com/quyhoaphantruong/TicketRush/pkg/eventbus"
 	"github.com/quyhoaphantruong/TicketRush/services/notification/internal/mailer"
 	"github.com/quyhoaphantruong/TicketRush/services/notification/internal/notify"
+	"github.com/quyhoaphantruong/TicketRush/services/notification/internal/userclient"
 )
 
 func main() {
@@ -37,6 +39,7 @@ type config struct {
 	smtpAddr string
 	mailFrom string
 	port     string
+	userURL  string
 }
 
 func loadConfig() (config, error) {
@@ -46,6 +49,7 @@ func loadConfig() (config, error) {
 		smtpAddr: envOr("SMTP_ADDR", "localhost:1025"),
 		mailFrom: envOr("MAIL_FROM", "TicketRush <no-reply@ticketrush.local>"),
 		port:     envOr("PORT", "8080"),
+		userURL:  os.Getenv("USER_URL"),
 	}
 	if c.dbURL == "" {
 		return c, errors.New("DATABASE_URL is required")
@@ -53,6 +57,9 @@ func loadConfig() (config, error) {
 	// Reading booking.events is all this service does, so Kafka is not optional here.
 	if len(c.brokers) == 0 {
 		return c, errors.New("KAFKA_BROKERS is required, e.g. redpanda:9092")
+	}
+	if c.userURL == "" {
+		return c, errors.New("USER_URL is required (the user service's internal API), e.g. http://user:9090")
 	}
 	return c, nil
 }
@@ -97,7 +104,7 @@ func run(log *slog.Logger) error {
 	defer workers.Wait()
 	defer stopWork()
 
-	notifier := notify.New(pool, smtp, log.With("component", "notify"))
+	notifier := notify.New(pool, smtp, userclient.New(cfg.userURL), log.With("component", "notify"))
 	closeBus, err := eventbus.Start(workCtx, &workers, pool, eventbus.Config{
 		Brokers: cfg.brokers,
 		Group:   "notification",
@@ -108,7 +115,7 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	closeKafka = closeBus
-	log.Info("consuming booking.events", "smtp", cfg.smtpAddr, "from", cfg.mailFrom)
+	log.Info("consuming booking.events", "smtp", cfg.smtpAddr, "from", cfg.mailFrom, "users", cfg.userURL)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
