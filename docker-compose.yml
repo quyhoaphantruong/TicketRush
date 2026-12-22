@@ -99,7 +99,7 @@ services:
       inventory-seed:
         condition: service_completed_successfully
 
-  # Catalog's cache (later also rate limiting). Cache only, so no volume: losing it is fine.
+  # Catalog's cache (db 0) and the gateway's rate-limit counters (db 1). Cache only, so no volume: losing it is fine.
   redis:
     image: redis:7-alpine
     ports:
@@ -329,7 +329,7 @@ services:
   notification:
     profiles: ["app"]
     build:
-      # Repo root, because the service needs the shared pkg/ module.
+      # Repo root, because the service needs the shared api/ and pkg/ modules.
       # services/notification/Dockerfile.dockerignore keeps the context small.
       context: .
       dockerfile: services/notification/Dockerfile
@@ -338,6 +338,7 @@ services:
       KAFKA_BROKERS: redpanda:9092
       SMTP_ADDR: mailpit:1025
       MAIL_FROM: TicketRush <no-reply@ticketrush.local>
+      USER_URL: http://user:9090 # user's internal gRPC port, for the address
       PORT: "8080"
     ports:
       - "8086:8080" # GET /healthz
@@ -348,32 +349,118 @@ services:
         condition: service_completed_successfully
       mailpit:
         condition: service_started
+      user:
+        condition: service_started
   # ---- end notification -----------------------------------------------------
 
-  # ---- web: frontend dev server (Phase 2) -------------------------------------
-  # React + Vite at http://localhost:5173. The dev server proxies /catalog-api,
-  # /inventory-api and /booking-api to the services (no gateway yet); see web/README.md.
-  # Stripe: export VITE_STRIPE_PUBLISHABLE_KEY=pk_test_... before `up` (test key only).
-  web:
+  # ---- user + gateway (Phase 2b) ---------------------------------------------
+  # Accounts and JWTs (services/user) and the one public entry point (services/gateway).
+  # See docs/adr/auth.md. The browser and curl go through the gateway on :8000; the
+  # services' own ports stay published for debugging and the practice exercises.
+
+  # One-shot: applies the user schema, then exits. (The database is "users": "user" is a
+  # reserved word in Postgres.)
+  user-migrate:
+    image: migrate/migrate:v4.18.1
+    command:
+      - -path=/migrations
+      - -database=postgres://ticketrush:ticketrush@postgres:5432/users?sslmode=disable
+      - up
+    volumes:
+      - ./services/user/db/migrations:/migrations:ro
+    depends_on:
+      postgres-databases:
+        condition: service_completed_successfully
+
+  # One-shot: makes the JWT signing key on first `up` and keeps it after that, so tokens
+  # survive restarts. `docker volume rm ticketrush_user-keys` makes a new key and logs
+  # everyone out. Same image as the service, so nothing extra to pull.
+  user-keygen:
     profiles: ["app"]
-    build: ./web
+    build: &user-build
+      # Repo root, because the service needs the shared api/ module.
+      # services/user/Dockerfile.dockerignore keeps the context small.
+      context: .
+      dockerfile: services/user/Dockerfile
+    image: ticketrush-user
+    command: ["keygen", "-out", "/keys/jwt-ed25519.pem", "-if-missing"]
+    volumes:
+      - user-keys:/keys
+
+  user:
+    profiles: ["app"]
+    build: *user-build
+    image: ticketrush-user
     environment:
+      DATABASE_URL: postgres://ticketrush:ticketrush@postgres:5432/users?sslmode=disable
+      JWT_PRIVATE_KEY_FILE: /keys/jwt-ed25519.pem
+      PORT: "8080"
+      INTERNAL_PORT: "9090"
+    volumes:
+      - user-keys:/keys:ro
+    ports:
+      - "8084:8080" # sign-up, login, /me, JWKS
+      - "9094:9090" # internal connect/gRPC API (notification -> user)
+    depends_on:
+      user-migrate:
+        condition: service_completed_successfully
+      user-keygen:
+        condition: service_completed_successfully
+
+  gateway:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: services/gateway/Dockerfile
+    environment:
+      PORT: "8080"
+      USER_URL: http://user:8080
       CATALOG_URL: http://catalog:8080
       INVENTORY_URL: http://inventory:8080
       BOOKING_URL: http://booking:8080
-      VITE_STRIPE_PUBLISHABLE_KEY: ${VITE_STRIPE_PUBLISHABLE_KEY:-}
-      VITE_DEV_FAKE_PAYMENTS: ${VITE_DEV_FAKE_PAYMENTS:-false}
+      PAYMENT_URL: http://payment:8080
+      REDIS_URL: redis://redis:6379/1 # db 1: apart from catalog's cache in db 0
+      RATE_LIMIT_PER_MINUTE: "300"
+      AUTH_RATE_LIMIT_PER_MINUTE: "10"
+      # Booking's /dev/bookings/{id}/pay exists only with fake payments; route it then.
+      DEV_ROUTES: ${DEV_FAKE_PAYMENTS:-false}
     ports:
-      - "5173:5173"
+      - "8000:8080"
+    # No depends_on payment: it needs Stripe keys and may not run (DEV_FAKE_PAYMENTS).
+    # Its route answers 503 until it does. user has no healthcheck (distroless has no
+    # shell), so the gateway retries the JWKS itself.
     depends_on:
+      user:
+        condition: service_started
       catalog:
         condition: service_started
       inventory:
         condition: service_started
       booking:
         condition: service_started
+      redis:
+        condition: service_healthy
+  # ---- end user + gateway ---------------------------------------------------
+
+  # ---- web: frontend dev server (Phase 2) -------------------------------------
+  # React + Vite at http://localhost:5173. The dev server proxies /api and /dev to the
+  # gateway; see web/README.md.
+  # Stripe: export VITE_STRIPE_PUBLISHABLE_KEY=pk_test_... before `up` (test key only).
+  web:
+    profiles: ["app"]
+    build: ./web
+    environment:
+      GATEWAY_URL: http://gateway:8080
+      VITE_STRIPE_PUBLISHABLE_KEY: ${VITE_STRIPE_PUBLISHABLE_KEY:-}
+      VITE_DEV_FAKE_PAYMENTS: ${VITE_DEV_FAKE_PAYMENTS:-false}
+    ports:
+      - "5173:5173"
+    depends_on:
+      gateway:
+        condition: service_started
   # ---- end web ------------------------------------------------------------------
 
 volumes:
   pgdata:
+  user-keys: # the JWT signing key (user-keygen writes it, user reads it)
   redpanda:
