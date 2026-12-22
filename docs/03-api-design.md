@@ -6,6 +6,7 @@ Clients call REST through the gateway. Services call each other with gRPC. Base 
 |---|---|---|---|
 | `POST /auth/register` | user | no | Create an account |
 | `POST /auth/login` | user | no | Get a token |
+| `GET /me` | user | yes | My username and email |
 | `GET /events` | catalog | no | List events |
 | `GET /events/{id}` | catalog | no | Event details |
 | `GET /events/{id}/seats` | catalog | no | Seat layout (fixed, cached by the CDN) |
@@ -40,11 +41,11 @@ Clients call REST through the gateway. Services call each other with gRPC. Base 
 | Status | Meaning |
 |---|---|
 | 400 | Badly formed request, such as a missing field |
-| 401 | Missing or invalid token |
+| 401 | Missing or invalid token (`UNAUTHENTICATED`, from the gateway) |
 | 404 | Not found, or belongs to another user |
 | 409 | Valid request, but it clashes with the current state |
 | 422 | Idempotency key reused with a different body |
-| 429 | Too many requests. Wait for `Retry-After` |
+| 429 | Too many requests (`RATE_LIMITED`, from the gateway). Wait for `Retry-After` |
 | 503 | Another service we depend on didn't answer. Safe to retry after `Retry-After` |
 
 Endpoints below list only their own specific errors.
@@ -59,7 +60,9 @@ Endpoints below list only their own specific errors.
 
 `201` `{ "user_id": "..." }`
 
-Errors: `409 EMAIL_TAKEN`, `409 USERNAME_TAKEN`
+Rules: `username` is 3–32 letters, digits, `_` or `-`; `email` must look like an email; `password` is 8–72 bytes (bcrypt reads only the first 72). Username and email are unique, ignoring case.
+
+Errors: `400 INVALID_INPUT`, `409 EMAIL_TAKEN`, `409 USERNAME_TAKEN`
 
 ### POST /auth/login
 
@@ -70,6 +73,23 @@ Errors: `409 EMAIL_TAKEN`, `409 USERNAME_TAKEN`
 `200` `{ "access_token": "...", "expires_in": 3600 }`
 
 Errors: `401 INVALID_CREDENTIALS`. The message is the same for a wrong email and a wrong password.
+
+The token is an Ed25519-signed JWT (`alg: EdDSA`): `sub` is the user ID, `iss` is `ticketrush-user`, `aud` is `ticketrush`. See [adr/auth.md](adr/auth.md).
+
+### GET /me
+
+`200` `{ "user_id": "...", "username": "hoa", "email": "hoa@example.com" }`
+
+### The gateway
+
+Clients only talk to the gateway (`:8000` locally). It:
+- checks the token on routes marked "yes" above, and answers `401 UNAUTHENTICATED` itself;
+- deletes any `X-User-ID` the client sent, and sets it from the token's `sub`;
+- rate limits: a per-minute limit per user (or per IP before login), and a much smaller per-IP limit on `POST /auth/login` and `POST /auth/register`. Over it: `429 RATE_LIMITED` with `Retry-After`;
+- answers `503 SERVICE_UNAVAILABLE` when the service behind a route doesn't answer;
+- passes on `X-Request-ID`, making one if the client didn't send it.
+
+The JWKS (`GET /.well-known/jwks.json` on the user service) is internal: only the gateway reads it.
 
 ## Catalog
 
@@ -253,6 +273,7 @@ If the event ID is already saved, return `200` and do nothing. Any other error r
 | booking → payment | `CreatePayment(booking_id, amount, currency)` | `client_secret` |
 | booking → payment | `CancelPayment(booking_id)` | `CANCELLED` or `ALREADY_PAID` |
 | booking → payment | `RefundPayment(booking_id)` | Refund started |
+| notification → user | `GetUser(user_id)` | Username and email, or `NOT_FOUND` |
 
 All of these have a timeout and are safe to retry.
 
