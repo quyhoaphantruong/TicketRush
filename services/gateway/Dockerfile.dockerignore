@@ -1,0 +1,11 @@
+# Ignore rules for services/gateway/Dockerfile. The build context is the repo root.
+# Allow-list: ignore everything, then add back what `go build` needs.
+*
+!services/gateway/go.mod
+!services/gateway/go.sum
+!services/gateway/cmd/
+!services/gateway/internal/
+
+# Tests are not part of the binary.
+**/*_test.go
+**/testdata/
