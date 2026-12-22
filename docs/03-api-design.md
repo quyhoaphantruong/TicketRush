@@ -41,7 +41,7 @@ Clients call REST through the gateway. Services call each other with gRPC. Base 
 | Status | Meaning |
 |---|---|
 | 400 | Badly formed request, such as a missing field |
-| 401 | Missing or invalid token (`UNAUTHENTICATED`, from the gateway) |
+| 401 | Missing or invalid token (`UNAUTHORIZED`, from the gateway or a service) |
 | 404 | Not found, or belongs to another user |
 | 409 | Valid request, but it clashes with the current state |
 | 422 | Idempotency key reused with a different body |
@@ -83,7 +83,7 @@ The token is an Ed25519-signed JWT (`alg: EdDSA`): `sub` is the user ID, `iss` i
 ### The gateway
 
 Clients only talk to the gateway (`:8000` locally). It:
-- checks the token on routes marked "yes" above, and answers `401 UNAUTHENTICATED` itself;
+- checks the token on routes marked "yes" above, and answers `401 UNAUTHORIZED` itself;
 - deletes any `X-User-ID` the client sent, and sets it from the token's `sub`;
 - rate limits: a per-minute limit per user (or per IP before login), and a much smaller per-IP limit on `POST /auth/login` and `POST /auth/register`. Over it: `429 RATE_LIMITED` with `Retry-After`;
 - answers `503 SERVICE_UNAVAILABLE` when the service behind a route doesn't answer;

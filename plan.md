@@ -75,11 +75,12 @@ Do this the way you would in a system design interview. It is the practice.
 - Exit test script: `loadtest/chaos/` (kills payment, booking and inventory during purchases, then checks the invariants in Postgres). Not yet run against the live stack; the real Stripe path and the UI are also still to be tried end to end
 
 ### Phase 2b: Real users (user service and gateway)
-- [ ] **user** service: sign-up, login, profile with email; issues JWTs
-- [ ] **gateway**: checks the JWT, sets `X-User-ID`, routes `/api/v1/*`, basic rate limiting
-- [ ] Frontend: log in instead of a made-up user ID
-- [ ] Notification looks up the user's email (or booking copies it into its events) instead of a placeholder address
+- [x] **user** service: sign-up, login, profile with email; issues Ed25519-signed JWTs and publishes the JWKS (`docs/adr/auth.md`)
+- [x] **gateway**: checks the JWT, sets `X-User-ID`, routes `/api/v1/*`, rate limiting in Redis
+- [x] Frontend: log in instead of a made-up user ID
+- [x] Notification looks up the user's email over gRPC (`user.v1.UserService/GetUser`) instead of a placeholder address
 - ✅ Exit test: a user signs up, logs in, buys a ticket in the browser, and gets the confirmation email in Mailpit
+- Exit test: the same path passed with curl through the gateway (sign up → log in → hold → book → fake pay → email in Mailpit at the registered address), with user, gateway and notification run from source. Not yet run in the browser, with the new images built
 
 Why here: until now every service trusts an `X-User-ID` header that curl or the frontend makes up, and notification has no real address to send to. Both are fine for testing the saga, but not for a demo. Doing it before Phase 3 means Kubernetes gets the final set of services and one Ingress in front of the gateway, instead of re-plumbing routes later. It is small (basic CRUD, a JWT middleware), so it doesn't hold up the harder phases.
 
