@@ -15,6 +15,7 @@ Protobuf definitions for calls between TicketRush services, and the Go code gene
 |---|---|---|
 | `inventory/v1/inventory.proto` | inventory, internal port `:9090` | `gen/inventory/v1` (messages), `gen/inventory/v1/inventoryv1connect` (client and handler) |
 | `payment/v1/payment.proto` | payment, internal port `:9090` | `gen/payment/v1` (messages), `gen/payment/v1/paymentv1connect` (client and handler) |
+| `user/v1/user.proto` | user, internal port `:9090` | `gen/user/v1` (messages), `gen/user/v1/userv1connect` (client and handler) |
 
 The code uses [connect-go](https://connectrpc.com/docs/go/getting-started). A connect server also answers real gRPC and gRPC-Web clients, and a connect client can call any gRPC server with `connect.WithGRPC()`.
 

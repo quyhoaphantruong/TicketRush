@@ -1,0 +1,26 @@
+syntax = "proto3";
+
+package user.v1;
+
+// UserService is the user service's internal API, on its internal port (9090), never
+// through the gateway. Today only notification calls it, to find the address to mail
+// (docs/adr/auth.md).
+//
+// IDs are UUID strings. A malformed ID is INVALID_ARGUMENT.
+service UserService {
+  // GetUser returns a user's public profile.
+  // NOT_FOUND: no user has this ID.
+  rpc GetUser(GetUserRequest) returns (GetUserResponse) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message GetUserRequest {
+  string user_id = 1;
+}
+
+message GetUserResponse {
+  string user_id = 1;
+  string username = 2;
+  string email = 3;
+}
