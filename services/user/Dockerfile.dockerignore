@@ -1,0 +1,19 @@
+# Ignore rules for services/user/Dockerfile. The build context is the repo root,
+# and BuildKit reads <Dockerfile>.dockerignore before any .dockerignore there.
+# Paths are relative to the repo root.
+#
+# Allow-list: ignore everything, then add back what `go build` needs. A small context
+# builds faster and can't leak local files (.env, .git, other services) into the image.
+*
+!api/go.mod
+!api/go.sum
+!api/gen/
+!services/user/go.mod
+!services/user/go.sum
+!services/user/cmd/
+!services/user/internal/
+
+# Tests and the test-only database helper are not part of the binary.
+**/*_test.go
+**/testdata/
+services/user/internal/testdb/
