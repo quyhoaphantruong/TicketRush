@@ -4,14 +4,14 @@ import { api, devFakePayments, stripePublishableKey } from '../lib/config'
 import { formatMoney, paymentMode } from '../lib/logic'
 import { loadCreatedBooking } from '../lib/session'
 import type { Booking } from '../lib/types'
-import { useUser } from '../user-context'
+import { useSession } from '../auth-context'
 import Countdown from '../components/Countdown'
 import ErrorMessage from '../components/ErrorMessage'
 import StripePaymentForm from '../components/StripePaymentForm'
 
 export default function CheckoutPage() {
   const { bookingId = '' } = useParams()
-  const { userId } = useUser()
+  const { userId } = useSession()
   const navigate = useNavigate()
   const created = loadCreatedBooking(userId, bookingId)
 

@@ -13,7 +13,7 @@ import {
 } from '../lib/logic'
 import { clearHold, loadHold, saveCreatedBooking, saveHold, type StoredHold } from '../lib/session'
 import type { Availability, EventDetail, Seat } from '../lib/types'
-import { useUser } from '../user-context'
+import { useAuth } from '../auth-context'
 import { useNow } from '../lib/hooks'
 import ErrorMessage from '../components/ErrorMessage'
 import Countdown from '../components/Countdown'
@@ -24,7 +24,9 @@ const AVAILABILITY_REFRESH_MS = 5000
 
 export default function EventPage() {
   const { eventId = '' } = useParams()
-  const { userId } = useUser()
+  // Browsing is public; holding seats needs an account.
+  const { session } = useAuth()
+  const userId = session?.userId ?? ''
   const navigate = useNavigate()
   const now = useNow(30_000)
 
@@ -109,6 +111,11 @@ export default function EventPage() {
   }
 
   async function onHold() {
+    if (!session) {
+      // The selection is lost on the way to the login page; it is only a few clicks.
+      navigate(`/login?next=${encodeURIComponent(`/events/${eventId}`)}`)
+      return
+    }
     setBusy(true)
     setActionError(null)
     setNotice(null)
@@ -127,8 +134,8 @@ export default function EventPage() {
         setNotice(taken.length ? `Just taken by someone else: ${labels(taken).join(', ')}. Pick other seats.` : null)
       } else if (isApiError(err) && err.code === 'ACTIVE_HOLD_EXISTS') {
         setNotice(
-          'You already hold seats for this event, perhaps from another tab. Finish or release that hold, ' +
-            'wait for it to expire (10 minutes), or switch user.',
+          'You already hold seats for this event, perhaps from another tab. Finish or release that hold there, ' +
+            'or wait for it to expire (10 minutes).',
         )
       }
       setActionError(err)
@@ -257,7 +264,9 @@ export default function EventPage() {
                 Estimated total: <strong>{formatMoney(selectionTotal(selected, availability), currency)}</strong>
               </p>
               <button type="button" className="btn btn-primary" onClick={() => void onHold()} disabled={busy}>
-                {busy ? 'Holding…' : `Hold ${selected.length} seat${selected.length > 1 ? 's' : ''}`}
+                {busy
+                  ? 'Holding…'
+                  : `${session ? 'Hold' : 'Log in to hold'} ${selected.length} seat${selected.length > 1 ? 's' : ''}`}
               </button>
               <p className="muted small">Seats are held for 10 minutes while you pay.</p>
             </>

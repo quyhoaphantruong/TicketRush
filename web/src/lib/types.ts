@@ -119,3 +119,24 @@ export interface ErrorBody {
   message: string
   details?: Record<string, unknown>
 }
+
+// ---- user service (through the gateway) ----
+
+export interface RegisterRequest {
+  username: string
+  email: string
+  password: string
+}
+
+export interface LoginResponse {
+  access_token: string
+  token_type: 'Bearer'
+  /** Seconds. */
+  expires_in: number
+}
+
+export interface Me {
+  user_id: string
+  username: string
+  email: string
+}

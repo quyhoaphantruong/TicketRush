@@ -19,7 +19,7 @@ A small React + Vite + TypeScript app that drives the whole purchase in a browse
 You need Node 22 and the services running (see the root README):
 
 ```sh
-docker compose --profile app up -d --build   # postgres, redpanda, catalog, inventory, booking, ...
+docker compose --profile app up -d --build   # postgres, redpanda, the services, the gateway, ...
 cd web
 npm install
 cp .env.example .env.local                   # optional: Stripe key, proxy targets
@@ -33,25 +33,31 @@ Other scripts: `npm test` (Vitest), `npm run lint` (oxlint), `npm run build` (ty
 
 ## How it reaches the services
 
-There is no API gateway yet. catalog and inventory both serve `/api/v1/events/...`, so the
-Vite dev server gives each service its own prefix and strips it before proxying
-(`vite.config.ts`):
+Every call goes to the **gateway** (`services/gateway`), which checks the login token and
+routes the call to catalog, inventory, booking or user. The Vite dev server proxies two
+prefixes to it, path unchanged (`vite.config.ts`):
 
 | Browser path | Goes to | Default target |
 |---|---|---|
-| `/catalog-api/*` | catalog | `http://localhost:8081` |
-| `/inventory-api/*` | inventory | `http://localhost:8080` |
-| `/booking-api/*` | booking (including `/dev/...`) | `http://localhost:8082` |
+| `/api/*` | gateway | `http://localhost:8000` (`GATEWAY_URL`) |
+| `/dev/*` | gateway → booking (only with `DEV_FAKE_PAYMENTS=true`) | same |
 
 Because the browser only talks to the dev server, the services need no CORS headers.
 
-## Fake login
+## Accounts
 
-There is no user service yet. The app makes a random UUID, keeps it in `localStorage`
-and sends it as `X-User-ID` on every call that needs a user (the gateway will set this
-header from a JWT later). The header shows the current ID; **Switch user** makes a new
-one, which is handy to try two buyers fighting over the same seat (use two browsers or a
-private window for two users at once).
+**Sign up** (`POST /api/v1/auth/register`) creates an account and logs you in.
+**Log in** (`POST /api/v1/auth/login`) returns a JWT, valid for 1 hour.
+
+- **Where the token lives:** in `localStorage`. The app sends it as `Authorization: Bearer` on calls that need a user. It never sends `X-User-ID`: the gateway sets that from the token. See [docs/adr/auth.md](../docs/adr/auth.md).
+- **When the token expires:** the gateway answers 401, or the token's `exp` passes. The app then signs you out, and protected pages send you to `/login?next=…`, which brings you back after you log in.
+- **What needs an account:**
+  - browsing events and seat maps is public;
+  - holding seats, checkout and *My bookings* need an account;
+  - *Hold* asks you to log in first.
+- **The header** shows your username (from `GET /api/v1/me`) and a **Log out** button.
+- **Trying two buyers on the same seat:** use two browsers, or a private window, with two accounts.
+- **Confirmation emails** go to the address you signed up with. Locally they land in Mailpit at http://localhost:8025.
 
 ## Payments
 
@@ -84,8 +90,8 @@ Only ever use a **test** publishable key. Never put a secret key (`sk_...`) in a
 |---|---|---|
 | `VITE_STRIPE_PUBLISHABLE_KEY` | browser | empty (Stripe not configured) |
 | `VITE_DEV_FAKE_PAYMENTS` | browser | `false` |
-| `CATALOG_URL`, `INVENTORY_URL`, `BOOKING_URL` | dev-server proxy | `localhost:8081`, `:8080`, `:8082` |
-| `VITE_CATALOG_API_BASE`, `VITE_INVENTORY_API_BASE`, `VITE_BOOKING_API_BASE` | browser | `/catalog-api`, `/inventory-api`, `/booking-api` |
+| `GATEWAY_URL` | dev-server proxy | `http://localhost:8000` |
+| `VITE_API_BASE` | browser | empty: same origin, through the proxy |
 
 Put them in `web/.env.local` (git-ignored) or the shell environment.
 
@@ -95,8 +101,7 @@ The APIs don't let the client read back two things, so the tab keeps them in `se
 
 - **The current hold** (there is no `GET /holds`), so a reload keeps the countdown and the
   *Release seats* button. If the hold is lost (another tab, a cleared session),
-  `POST /holds` answers `ACTIVE_HOLD_EXISTS` until the hold expires after 10 minutes, or
-  you switch user.
+  `POST /holds` answers `ACTIVE_HOLD_EXISTS` until the hold expires after 10 minutes.
 - **The booking's `client_secret`** (`GET /bookings/{id}` doesn't return it). Checkout
   works in the tab that created the booking.
 
@@ -111,7 +116,8 @@ src/
   lib/types.ts       JSON shapes from docs/03-api-design.md
   lib/logic.ts       pure helpers: seat map, countdown, money, statuses, payment mode + tests
   lib/session.ts     sessionStorage for the hold and the client secret
-  lib/user.ts        fake login
+  lib/auth.ts        the login token: save, read, expiry, safe ?next= + tests
+  auth-context.ts    useAuth() / useSession()
   pages/             one component per page
   components/        seat map, countdown, Stripe form, ...
 ```

@@ -433,3 +433,34 @@ td {
   display: grid;
   gap: 1rem;
 }
+
+/* ---- login and sign-up ---- */
+
+.auth-page {
+  max-width: 26rem;
+  margin: 0 auto;
+}
+.auth-form label {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.9rem;
+  font-weight: 600;
+}
+.auth-form input {
+  font: inherit;
+  font-weight: normal;
+  padding: 0.5rem 0.6rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface);
+  color: var(--text);
+}
+.auth-form input:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.auth-form small {
+  font-weight: normal;
+  color: var(--muted);
+}

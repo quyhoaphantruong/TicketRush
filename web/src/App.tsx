@@ -1,21 +1,52 @@
-import { useCallback, useMemo, useState } from 'react'
 import { Link, NavLink, Route, Routes } from 'react-router-dom'
-import { loadUserId, switchUserId } from './lib/user'
-import { UserContext } from './user-context'
+import { useAuth } from './auth-context'
+import AuthProvider from './components/AuthProvider'
+import RequireAuth from './components/RequireAuth'
 import EventListPage from './pages/EventListPage'
 import EventPage from './pages/EventPage'
 import CheckoutPage from './pages/CheckoutPage'
 import BookingStatusPage from './pages/BookingStatusPage'
 import MyBookingsPage from './pages/MyBookingsPage'
+import LoginPage from './pages/LoginPage'
+import RegisterPage from './pages/RegisterPage'
 import NotFoundPage from './pages/NotFoundPage'
 
 export default function App() {
-  const [userId, setUserId] = useState(() => loadUserId())
-  const switchUser = useCallback(() => setUserId(switchUserId()), [])
-  const user = useMemo(() => ({ userId, switchUser }), [userId, switchUser])
-
   return (
-    <UserContext value={user}>
+    <AuthProvider>
+      <Shell />
+    </AuthProvider>
+  )
+}
+
+function UserBox() {
+  const { session, profile, logout } = useAuth()
+  if (!session) {
+    return (
+      <div className="user-box">
+        <Link to="/login">Log in</Link>
+        <Link to="/register" className="btn btn-small">
+          Sign up
+        </Link>
+      </div>
+    )
+  }
+  return (
+    <div className="user-box">
+      <span className="user-label" title={profile?.email}>
+        Signed in as <strong>{profile?.username ?? '…'}</strong>
+      </span>
+      <button type="button" className="btn btn-small" onClick={logout}>
+        Log out
+      </button>
+    </div>
+  )
+}
+
+function Shell() {
+  const { session } = useAuth()
+  return (
+    <>
       <a className="skip-link" href="#main">
         Skip to content
       </a>
@@ -29,30 +60,45 @@ export default function App() {
           </NavLink>
           <NavLink to="/bookings">My bookings</NavLink>
         </nav>
-        <div className="user-box">
-          <span className="user-label">
-            Signed in as <code title={userId}>{userId.slice(0, 8)}</code>
-          </span>
-          <button type="button" className="btn btn-small" onClick={switchUser}>
-            Switch user
-          </button>
-        </div>
+        <UserBox />
       </header>
-      {/* key: a new user starts every page from scratch. */}
-      <main id="main" key={userId}>
+      {/* key: another user (or signing out) starts every page from scratch. */}
+      <main id="main" key={session?.userId ?? 'signed-out'}>
         <Routes>
           <Route path="/" element={<EventListPage />} />
           <Route path="/events/:eventId" element={<EventPage />} />
-          <Route path="/bookings" element={<MyBookingsPage />} />
-          <Route path="/bookings/:bookingId" element={<BookingStatusPage />} />
-          <Route path="/bookings/:bookingId/checkout" element={<CheckoutPage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/register" element={<RegisterPage />} />
+          <Route
+            path="/bookings"
+            element={
+              <RequireAuth>
+                <MyBookingsPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/bookings/:bookingId"
+            element={
+              <RequireAuth>
+                <BookingStatusPage />
+              </RequireAuth>
+            }
+          />
+          <Route
+            path="/bookings/:bookingId/checkout"
+            element={
+              <RequireAuth>
+                <CheckoutPage />
+              </RequireAuth>
+            }
+          />
           <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </main>
       <footer className="site-footer">
-        Fake login: your user is a random ID kept in this browser. Prices and availability come from the
-        services; the server decides.
+        Prices and availability come from the services; the server decides. Emails land in Mailpit locally.
       </footer>
-    </UserContext>
+    </>
   )
 }

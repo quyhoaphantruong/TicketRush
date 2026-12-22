@@ -8,7 +8,10 @@ import type {
   EventDetail,
   EventSummary,
   Hold,
+  LoginResponse,
+  Me,
   Page,
+  RegisterRequest,
   SeatLayout,
 } from './types'
 
@@ -78,16 +81,17 @@ export function toApiError(
 }
 
 export interface ApiConfig {
-  /** Prefix that reaches each service: a Vite proxy path today, the gateway later. */
-  catalogBase: string
-  inventoryBase: string
-  bookingBase: string
-  /** The fake-login user, sent as X-User-ID (the gateway will set it from the JWT later). */
-  getUserId: () => string
+  /** Where the gateway is: "" (same origin, through the Vite proxy) or e.g. https://api.example.com. */
+  base: string
+  /** The access token, or null when signed out. Sent as Authorization: Bearer. */
+  getToken: () => string | null
+  /** Called when the gateway refuses the token (401 on a signed-in call). */
+  onUnauthorized?: () => void
   fetchFn?: typeof fetch
 }
 
-type Service = 'catalog' | 'inventory' | 'booking'
+/** Which service a call is for. Only used to word error messages: every call goes to the gateway. */
+type Service = 'user' | 'catalog' | 'inventory' | 'booking'
 
 interface RequestOptions {
   method?: string
@@ -109,28 +113,29 @@ function withQuery(path: string, query?: RequestOptions['query']): string {
 
 export function createApiClient(config: ApiConfig) {
   const fetchFn = config.fetchFn ?? ((input, init) => fetch(input, init))
-  const bases: Record<Service, string> = {
-    catalog: config.catalogBase,
-    inventory: config.inventoryBase,
-    booking: config.bookingBase,
-  }
 
   async function request<T>(service: Service, path: string, opts: RequestOptions = {}): Promise<T> {
     const headers: Record<string, string> = { Accept: 'application/json' }
     if (opts.body !== undefined) headers['Content-Type'] = 'application/json'
-    if (opts.auth) headers['X-User-ID'] = config.getUserId()
+    if (opts.auth) {
+      // No token: send the call anyway and let the gateway answer 401, so there is one
+      // path for "not signed in" and "token expired".
+      const token = config.getToken()
+      if (token) headers.Authorization = `Bearer ${token}`
+    }
     if (opts.idempotencyKey) headers['Idempotency-Key'] = opts.idempotencyKey
 
     let res: Response
     try {
-      res = await fetchFn(bases[service] + withQuery(path, opts.query), {
+      res = await fetchFn(config.base + withQuery(path, opts.query), {
         method: opts.method ?? 'GET',
         headers,
         body: opts.body === undefined ? undefined : JSON.stringify(opts.body),
       })
     } catch {
-      throw new ApiError(0, 'NETWORK_ERROR', `Could not reach the ${service} service. Check your connection.`)
+      throw new ApiError(0, 'NETWORK_ERROR', `Could not reach the server. Check your connection.`)
     }
+    if (opts.auth && res.status === 401) config.onUnauthorized?.()
 
     const text = res.status === 204 ? '' : await res.text()
     let body: unknown = undefined
@@ -146,6 +151,13 @@ export function createApiClient(config: ApiConfig) {
   }
 
   return {
+    // user
+    register: (req: RegisterRequest) =>
+      request<{ user_id: string }>('user', '/api/v1/auth/register', { method: 'POST', body: req }),
+    login: (email: string, password: string) =>
+      request<LoginResponse>('user', '/api/v1/auth/login', { method: 'POST', body: { email, password } }),
+    me: () => request<Me>('user', '/api/v1/me', { auth: true }),
+
     // catalog (public)
     listEvents: (limit?: number, cursor?: string) =>
       request<Page<EventSummary>>('catalog', '/api/v1/events', { query: { limit, cursor } }),
@@ -189,7 +201,7 @@ export function createApiClient(config: ApiConfig) {
         method: 'POST',
         auth: true,
       }),
-    /** DEV ONLY: exists when booking runs with DEV_FAKE_PAYMENTS=true. Not under /api/v1. */
+    /** DEV ONLY: exists when booking runs with DEV_FAKE_PAYMENTS=true (the gateway routes it then). Not under /api/v1. */
     devPayBooking: (id: string) =>
       request<Booking>('booking', `/dev/bookings/${encodeURIComponent(id)}/pay`, {
         method: 'POST',

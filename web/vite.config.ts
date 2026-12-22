@@ -2,36 +2,23 @@
 import react from '@vitejs/plugin-react'
 import { defineConfig, loadEnv } from 'vite'
 
-// There is no API gateway yet (Phase 3+), so the dev server proxies each service itself.
-// catalog and inventory both serve /api/v1/events/..., so every service gets its own
-// prefix, which the proxy strips again:
+// Every API call goes to the gateway (services/gateway), which routes it to the right
+// service and checks the login token. The dev server proxies two prefixes to it, path
+// unchanged:
 //
-//   /catalog-api/api/v1/events          -> catalog   /api/v1/events
-//   /inventory-api/api/v1/holds         -> inventory /api/v1/holds
-//   /booking-api/api/v1/bookings        -> booking   /api/v1/bookings
-//   /booking-api/dev/bookings/{id}/pay  -> booking   /dev/bookings/{id}/pay (DEV_FAKE_PAYMENTS only)
+//   /api/v1/...                  -> gateway /api/v1/...
+//   /dev/bookings/{id}/pay       -> gateway /dev/... (only with DEV_FAKE_PAYMENTS=true)
 //
-// Targets default to the host ports in docker-compose.yml. Override them with
-// CATALOG_URL / INVENTORY_URL / BOOKING_URL (shell env or web/.env.local); inside
-// docker compose they point at the service names. They are read here only, never
-// bundled into the browser code (no VITE_ prefix).
-const defaults = {
-  CATALOG_URL: 'http://localhost:8081',
-  INVENTORY_URL: 'http://localhost:8080',
-  BOOKING_URL: 'http://localhost:8082',
-} as const
-
-function proxyTo(target: string, prefix: string) {
-  return {
-    target,
-    changeOrigin: true,
-    rewrite: (path: string) => path.slice(prefix.length) || '/',
-  }
-}
+// The browser only ever talks to this dev server, so nothing needs CORS headers.
+//
+// GATEWAY_URL defaults to the gateway's host port in docker-compose.yml. Override it in
+// the shell or web/.env.local; inside compose it is http://gateway:8080. It is read here
+// only, never bundled into the browser code (no VITE_ prefix).
+const DEFAULT_GATEWAY_URL = 'http://localhost:8000'
 
 export default defineConfig(({ mode }) => {
   const env = { ...loadEnv(mode, process.cwd(), ''), ...process.env }
-  const target = (name: keyof typeof defaults) => env[name] || defaults[name]
+  const target = env.GATEWAY_URL || DEFAULT_GATEWAY_URL
 
   return {
     plugins: [react()],
@@ -39,9 +26,8 @@ export default defineConfig(({ mode }) => {
       port: 5173,
       strictPort: true,
       proxy: {
-        '/catalog-api': proxyTo(target('CATALOG_URL'), '/catalog-api'),
-        '/inventory-api': proxyTo(target('INVENTORY_URL'), '/inventory-api'),
-        '/booking-api': proxyTo(target('BOOKING_URL'), '/booking-api'),
+        '/api': { target, changeOrigin: true },
+        '/dev': { target, changeOrigin: true },
       },
     },
     test: {

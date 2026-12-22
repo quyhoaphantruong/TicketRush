@@ -1,7 +1,7 @@
 // The browser keeps what the APIs don't let it read back:
 // - a hold (there is no GET /holds), so a reload keeps the countdown and the "release" button;
 // - a created booking's client_secret (GET /bookings/{id} doesn't return it).
-// sessionStorage: per tab, gone when the tab closes. Keyed by user, so "switch user" starts clean.
+// sessionStorage: per tab, gone when the tab closes. Keyed by user, so another account starts clean.
 import type { CreatedBooking, Hold } from './types'
 
 export interface StoredHold extends Hold {

@@ -5,7 +5,7 @@ import { isApiError } from '../lib/api'
 import { formatDateTime, formatMoney, isCancellable, isFinalStatus, seatLabel } from '../lib/logic'
 import { loadCreatedBooking } from '../lib/session'
 import type { Booking, EventDetail, Seat } from '../lib/types'
-import { useUser } from '../user-context'
+import { useSession } from '../auth-context'
 import ErrorMessage from '../components/ErrorMessage'
 import StatusBadge from '../components/StatusBadge'
 
@@ -22,7 +22,7 @@ const EXPLANATIONS: Record<string, string> = {
 export default function BookingStatusPage() {
   const { bookingId = '' } = useParams()
   const [search] = useSearchParams()
-  const { userId } = useUser()
+  const { userId } = useSession()
   const created = loadCreatedBooking(userId, bookingId)
 
   const [booking, setBooking] = useState<Booking | null>(null)
