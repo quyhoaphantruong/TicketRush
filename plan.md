@@ -72,7 +72,7 @@ Do this the way you would in a system design interview. It is the practice.
 - [x] Handle hold expiry and compensation (undoing earlier steps): sweeper, saga compensation, refunds, freeing seats of cancelled paid bookings
 - [x] Build a small web frontend (`web/`). It needs only a few pages: event list → seat map (catalog layout + inventory availability) → hold → pay with Stripe Elements using `client_secret` → booking status page that checks `GET /bookings/{id}` every 2 seconds. The card form must run in a browser, so this is the first phase that needs a UI. Before this, curl is enough
 - ✅ Exit test: kill payment partway through a purchase. The system recovers and the seat is released or confirmed. It never stays in limbo.
-- Exit test script: `loadtest/chaos/` (kills payment, booking and inventory during purchases, then checks the invariants in Postgres). Not yet run against the live stack; the real Stripe path and the UI are also still to be tried end to end
+- Exit test script: `loadtest/chaos/` (kills payment, booking and inventory during purchases, then checks the invariants in Postgres). Not yet run against the live stack. **Parked on 2026-12-25** together with the real Stripe path, to work on Phase 3 first. To test killing payment, the script first needs a way to pay without the `/dev` route (for example a small fake Stripe server): fake payments bypass the payment service
 
 ### Phase 2b: Real users (user service and gateway)
 - [x] **user** service: sign-up, login, profile with email; issues Ed25519-signed JWTs and publishes the JWKS (`docs/adr/auth.md`)

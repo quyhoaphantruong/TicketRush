@@ -69,8 +69,8 @@ It doesn't prove the absence of every bug: it is a random test, so run it a few 
 
 ## Known limits
 
-- **Fake payments.** While booking uses its in-memory fake payments (`DEV_FAKE_PAYMENTS=true`), killing `booking` forgets every payment. A purchase that paid before the kill and cancels after it can't be refunded (`RefundPayment` answers "no payment"), and the run fails with `refund-not-started`. That is the fake's limit, not the saga's. With the real payment service, it holds the payments in its own database and this goes away. Until then, `KILL=payment,inventory` gives a clean signal.
-- **`payment` and the dev pay endpoint.** The driver pays through `POST /dev/bookings/{id}/pay`; it never talks to Stripe.
+- **Fake payments.** While booking uses its in-memory fake payments (`DEV_FAKE_PAYMENTS=true`), killing `booking` forgets every payment. A purchase that paid before the kill and cancels after it can't be refunded (`RefundPayment` answers "no payment"), and the run fails with `refund-not-started`. That is the fake's limit, not the saga's. The real payment service keeps payments in its own database, but the driver can't use it yet (next point). Until then, `KILL=payment,inventory` gives a clean signal.
+- **`payment` and the dev pay endpoint.** The driver pays through `POST /dev/bookings/{id}/pay`, which exists only with `DEV_FAKE_PAYMENTS=true`. In that mode booking never calls the payment service, so killing `payment` tests nothing. Testing it needs another way to pay, for example a small fake Stripe server that the payment service talks to.
 - **Timing.** A run takes the purchases plus up to `SETTLE`. Use `-mix pay=1,pay-cancel=1,cancel=1` (no `unpaid`) and `SETTLE=3m` for a quicker run. A purchase abandoned after its hold (a step that gave up) still needs the 12 minutes before the sweeper frees its seats.
 
 ## Test the checker on its own

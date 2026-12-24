@@ -16,7 +16,9 @@ The manifests here are deliberately small and hand-written. Phase 3 turns them i
 | catalog | 8080 | `DATABASE_URL`, `PORT`, optional `REDIS_URL` | `GET /healthz` | `Shutdown`, 15 s |
 | booking | 8080 | `DATABASE_URL`, `PORT`, `INVENTORY_URL` (the 9090 address), optional `KAFKA_BROKERS`, `DEV_FAKE_PAYMENTS` | `GET /healthz` | stops re-driver, relay, consumer; `Shutdown`, 15 s |
 | payment | 8080 Stripe webhook, 9090 internal connect/gRPC | `DATABASE_URL`, `STRIPE_SECRET_KEY` (`sk_test_…`), `STRIPE_WEBHOOK_SECRET` (`whsec_…`), optional `KAFKA_BROKERS` | `GET /healthz` | refuses to start without test keys; leave it out and use `DEV_FAKE_PAYMENTS` in booking for these exercises |
-| notification | 8080 | `DATABASE_URL`, `KAFKA_BROKERS` (**required**), `SMTP_ADDR` | `GET /healthz` | stops the consumer; `Shutdown`, 10 s |
+| notification | 8080 | `DATABASE_URL`, `KAFKA_BROKERS` and `USER_URL` (all **required**), `SMTP_ADDR` | `GET /healthz` | stops the consumer; `Shutdown`, 10 s |
+| user | 8080 public REST and JWKS, 9090 internal connect/gRPC | `DATABASE_URL` (the `users` database), `JWT_PRIVATE_KEY_FILE` | `GET /healthz` | `Shutdown`, 15 s |
+| gateway | 8080 | `USER_URL`, `CATALOG_URL`, `INVENTORY_URL`, `BOOKING_URL`, `PAYMENT_URL`, optional `REDIS_URL`, `DEV_ROUTES` | `GET /healthz` | `Shutdown`, 15 s. No database |
 
 - Every service **pings Postgres at startup and exits** if it can't reach it.
 - Every `/healthz` returns 200 **without** checking the database.
@@ -37,8 +39,11 @@ kind create cluster --name ticketrush --config ticketrush-kind.yaml
 
 Build the images from the repo root (this pulls the Go and distroless base images) and load them into the cluster:
 ```bash
-for s in inventory catalog booking notification; do
+docker build -t ticketrush/catalog:dev services/catalog    # catalog shares no module, so its folder is the context
+for s in inventory booking notification user gateway; do
   docker build -f services/$s/Dockerfile -t ticketrush/$s:dev .
+done
+for s in catalog inventory booking notification user gateway; do
   k3d image import ticketrush/$s:dev -c ticketrush       # or: kind load docker-image ticketrush/$s:dev --name ticketrush
 done
 kubectl create namespace ticketrush
@@ -530,7 +535,7 @@ kubectl apply -f redpanda.yaml && kubectl rollout status statefulset/redpanda
 alias rpk='kubectl exec -i redpanda-0 -- rpk'
 for t in inventory.events booking.events payment.events; do rpk topic create $t $t.dlq -p 3 -r 1; done
 ```
-Add `KAFKA_BROKERS: redpanda-0.redpanda:9092` to inventory and booking. Deploy notification too: it needs `KAFKA_BROKERS`, its own database and migration Job, and `SMTP_ADDR`. Mailpit is fine as a plain Deployment plus Service.
+Add `KAFKA_BROKERS: redpanda-0.redpanda:9092` to inventory and booking. Deploy notification too: it needs `KAFKA_BROKERS`, its own database and migration Job, `SMTP_ADDR`, and `USER_URL: http://user:9090`. Without the user service running it still starts, but every email fails its address lookup and ends in `booking.events.dlq`. Mailpit is fine as a plain Deployment plus Service.
 
 To generate traffic, port-forward inventory and booking and reuse the `buy` / `pay` helpers from `practice/practice_kafka.md`.
 
