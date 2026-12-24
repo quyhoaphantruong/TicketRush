@@ -80,7 +80,7 @@ Do this the way you would in a system design interview. It is the practice.
 - [x] Frontend: log in instead of a made-up user ID
 - [x] Notification looks up the user's email over gRPC (`user.v1.UserService/GetUser`) instead of a placeholder address
 - ✅ Exit test: a user signs up, logs in, buys a ticket in the browser, and gets the confirmation email in Mailpit
-- Exit test: the same path passed with curl through the gateway (sign up → log in → hold → book → fake pay → email in Mailpit at the registered address), with user, gateway and notification run from source. Not yet run in the browser, with the new images built
+- [x] Exit test passed on 2026-12-25 in the browser, on the full compose stack with fake payments (`DEV_FAKE_PAYMENTS=true`). The real Stripe path is still to be tried end to end
 
 Why here: until now every service trusts an `X-User-ID` header that curl or the frontend makes up, and notification has no real address to send to. Both are fine for testing the saga, but not for a demo. Doing it before Phase 3 means Kubernetes gets the final set of services and one Ingress in front of the gateway, instead of re-plumbing routes later. It is small (basic CRUD, a JWT middleware), so it doesn't hold up the harder phases.
 
