@@ -8,7 +8,9 @@ spec:
     metadata:
       labels: { app: inventory-seed, uses-postgres: "true" }
     spec:
-      restartPolicy: Never # each try keeps its own pod, so its log can still be read
+      # Retry in the same pod: a new pod's NetworkPolicy access can take a moment to arrive, and a
+      # new pod per try (Never) would lose that race every time.
+      restartPolicy: OnFailure
       securityContext:
         runAsNonRoot: true
         runAsUser: 70
