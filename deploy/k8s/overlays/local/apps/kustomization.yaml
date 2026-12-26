@@ -1,0 +1,10 @@
+# Step 5: the services, the way in, and who may talk to whom.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ticketrush
+resources:
+  - ../../../base
+  - ingress.yaml
+  - network-policy.yaml
+patches:
+  - path: fake-payments.yaml

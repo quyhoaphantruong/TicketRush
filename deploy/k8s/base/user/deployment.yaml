@@ -1,0 +1,52 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: user
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: user }
+  template:
+    metadata:
+      labels:
+        app: user
+        uses-postgres: "true"
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        fsGroup: 65532 # lets the non-root user read the mounted Secret
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: user
+          image: ticketrush/user:dev
+          ports:
+            - { name: http, containerPort: 8080 }
+            - { name: internal, containerPort: 9090 }
+          env:
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: databases, key: USERS } } }
+            - { name: JWT_PRIVATE_KEY_FILE, value: "/keys/jwt-ed25519.pem" }
+          readinessProbe: # failing: the Service stops sending traffic here
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe: # failing: the container is restarted
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 2
+          lifecycle: # keep serving while the Service stops sending traffic, then SIGTERM
+            preStop: { sleep: { seconds: 5 } }
+          resources:
+            requests: { cpu: 100m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: signing-key, mountPath: /keys, readOnly: true }
+      volumes:
+        # Every replica must sign with the same key, so it is a Secret and not generated here.
+        - name: signing-key
+          secret: { secretName: user-signing-key, defaultMode: 0440 }

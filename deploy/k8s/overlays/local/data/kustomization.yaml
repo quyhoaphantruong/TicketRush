@@ -1,0 +1,9 @@
+# Step 2: everything that stores data. AWS will use managed services instead.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ticketrush
+resources:
+  - ../../../data/postgres
+  - ../../../data/redpanda
+  - ../../../data/redis
+  - ../../../data/mailpit

@@ -1,0 +1,9 @@
+# Lets Kubernetes read these SQL files (deploy/k8s/migrations). Kustomize can't read files
+# outside its own folder, so this lives next to them. Add every new migration here.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+configMapGenerator:
+  - name: user-migrations
+    files:
+      - migrations/000001_init.down.sql
+      - migrations/000001_init.up.sql

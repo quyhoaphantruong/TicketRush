@@ -1,0 +1,54 @@
+# One database per service: no service reads another one's tables.
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: catalog
+spec:
+  cluster: { name: postgres }
+  name: catalog
+  owner: ticketrush
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: inventory
+spec:
+  cluster: { name: postgres }
+  name: inventory
+  owner: ticketrush
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: booking
+spec:
+  cluster: { name: postgres }
+  name: booking
+  owner: ticketrush
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: payment
+spec:
+  cluster: { name: postgres }
+  name: payment
+  owner: ticketrush
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: notification
+spec:
+  cluster: { name: postgres }
+  name: notification
+  owner: ticketrush
+---
+apiVersion: postgresql.cnpg.io/v1
+kind: Database
+metadata:
+  name: users
+spec:
+  cluster: { name: postgres }
+  name: users
+  owner: ticketrush

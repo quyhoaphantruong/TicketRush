@@ -1,0 +1,138 @@
+# Who may connect to whom. The first policy blocks all incoming traffic in the namespace;
+# each one after it opens one door. This is what makes the X-User-ID header safe to trust:
+# only the gateway, which sets it, can reach the services (docs/adr/auth.md).
+# Outgoing traffic is not restricted.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+# The Ingress controller reaches the gateway and the web pages.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: from-ingress
+spec:
+  podSelector: { matchExpressions: [{ key: app, operator: In, values: [gateway, web] }] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { app.kubernetes.io/name: traefik } } }
+      ports:
+        - { port: 8080 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: mailpit
+spec:
+  podSelector: { matchLabels: { app: mailpit } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - { namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: kube-system } }, podSelector: { matchLabels: { app.kubernetes.io/name: traefik } } }
+      ports:
+        - { port: 8025 }
+    - from:
+        - podSelector: { matchLabels: { uses-smtp: "true" } }
+      ports:
+        - { port: 1025 }
+---
+# Public API of the services: the gateway only.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: from-gateway
+spec:
+  podSelector: { matchExpressions: [{ key: app, operator: In, values: [catalog, booking] }] }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: gateway } }
+      ports:
+        - { port: 8080 }
+---
+# inventory and user also have an internal API on 9090, each with exactly one caller.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: inventory
+spec:
+  podSelector: { matchLabels: { app: inventory } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: gateway } }
+      ports:
+        - { port: 8080 }
+    - from:
+        - podSelector: { matchLabels: { app: booking } }
+      ports:
+        - { port: 9090 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: user
+spec:
+  podSelector: { matchLabels: { app: user } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { app: gateway } }
+      ports:
+        - { port: 8080 }
+    - from:
+        - podSelector: { matchLabels: { app: notification } }
+      ports:
+        - { port: 9090 }
+---
+# Data stores: only pods that carry the matching uses-* label.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redis
+spec:
+  podSelector: { matchLabels: { app: redis } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { uses-redis: "true" } }
+      ports:
+        - { port: 6379 }
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: redpanda
+spec:
+  podSelector: { matchLabels: { app: redpanda } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { uses-kafka: "true" } }
+      ports:
+        - { port: 9092 }
+---
+# Also the replicas copying from the primary, and the operator checking on them.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: postgres
+spec:
+  podSelector: { matchLabels: { cnpg.io/cluster: postgres } }
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector: { matchLabels: { uses-postgres: "true" } }
+      ports:
+        - { port: 5432 }
+    - from:
+        - podSelector: { matchLabels: { cnpg.io/cluster: postgres } }
+        - namespaceSelector: { matchLabels: { kubernetes.io/metadata.name: cnpg-system } }
+      ports:
+        - { port: 5432 }
+        - { port: 8000 }

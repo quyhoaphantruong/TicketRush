@@ -1,0 +1,36 @@
+# Creates the topics and their dead-letter topics. Safe to run again.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: redpanda-topics
+spec:
+  backoffLimit: 10
+  template:
+    metadata:
+      labels: { app: redpanda-topics, uses-kafka: "true" }
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 101
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: topics
+          image: docker.redpanda.com/redpandadata/redpanda:v24.2.7
+          command: [bash, -c]
+          args:
+            - |
+              set -e
+              export RPK_BROKERS=redpanda-0.redpanda:9092
+              until rpk cluster info >/dev/null 2>&1; do echo "waiting for redpanda"; sleep 2; done
+              for t in inventory.events booking.events payment.events; do
+                for name in "$t" "$t.dlq"; do
+                  rpk topic describe "$name" >/dev/null 2>&1 || rpk topic create "$name" -p 3 -r 1
+                done
+              done
+          resources:
+            requests: { cpu: 20m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }

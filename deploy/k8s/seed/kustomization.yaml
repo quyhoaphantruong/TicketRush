@@ -1,0 +1,8 @@
+# Demo data: one event with 100 seats. Apply it after the migrations; safe to run again.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - catalog.yaml
+  - inventory.yaml
+  - ../../../services/catalog/db
+  - ../../../services/inventory/db

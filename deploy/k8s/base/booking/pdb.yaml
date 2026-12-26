@@ -1,0 +1,9 @@
+# Draining a node may take down at most one booking pod at a time.
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: booking
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels: { app: booking }

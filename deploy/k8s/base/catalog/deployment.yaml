@@ -3,18 +3,44 @@ kind: Deployment
 metadata:
   name: catalog
 spec:
-  replicas: 2
+  # No replicas here: the HorizontalPodAutoscaler (hpa.yaml) sets it.
   selector:
-    matchLabels: { app: catalog } # which pods this Deployment owns
+    matchLabels: { app: catalog }
   template:
     metadata:
-      labels: { app: catalog }
+      labels:
+        app: catalog
+        uses-postgres: "true"
+        uses-redis: "true"
     spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
       containers:
         - name: catalog
           image: ticketrush/catalog:dev
           ports:
             - { name: http, containerPort: 8080 }
           env:
-            - name: DATABASE_URL
-              value: postgres://ticketrush:ticketrush@postgres:5432/catalog?sslmode=disable
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: databases, key: CATALOG } } }
+            - { name: REDIS_URL, valueFrom: { configMapKeyRef: { name: platform, key: CATALOG_REDIS_URL } } }
+            - { name: CACHE_TTL, value: "5m" }
+          readinessProbe: # failing: the Service stops sending traffic here
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe: # failing: the container is restarted
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 2
+          lifecycle: # keep serving while the Service stops sending traffic, then SIGTERM
+            preStop: { sleep: { seconds: 5 } }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

@@ -1,0 +1,49 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: notification
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: notification }
+  template:
+    metadata:
+      labels:
+        app: notification
+        uses-postgres: "true"
+        uses-kafka: "true"
+        uses-smtp: "true"
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: notification
+          image: ticketrush/notification:dev
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: databases, key: NOTIFICATION } } }
+            - { name: KAFKA_BROKERS, valueFrom: { configMapKeyRef: { name: platform, key: KAFKA_BROKERS } } }
+            - { name: SMTP_ADDR, valueFrom: { configMapKeyRef: { name: platform, key: SMTP_ADDR } } }
+            - { name: MAIL_FROM, value: "TicketRush <no-reply@ticketrush.local>" }
+            - { name: USER_URL, value: "http://user:9090" }
+          readinessProbe: # failing: the Service stops sending traffic here
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe: # failing: the container is restarted
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 2
+          lifecycle: # keep serving while the Service stops sending traffic, then SIGTERM
+            preStop: { sleep: { seconds: 5 } }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

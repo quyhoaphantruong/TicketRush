@@ -1,0 +1,32 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: catalog-migrate
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      labels: { app: catalog-migrate, uses-postgres: "true" }
+    spec:
+      restartPolicy: Never # each try keeps its own pod, so its log can still be read
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: migrate
+          image: migrate/migrate:v4.18.1
+          args: ["-path=/migrations", "-database=$(DATABASE_URL)", "up"]
+          volumeMounts:
+            - { name: sql, mountPath: /migrations }
+          env:
+            - { name: DATABASE_URL, valueFrom: { secretKeyRef: { name: databases, key: CATALOG } } }
+          resources:
+            requests: { cpu: 20m, memory: 32Mi }
+            limits: { memory: 128Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: [ALL] }
+      volumes:
+        - name: sql
+          configMap: { name: catalog-migrations }

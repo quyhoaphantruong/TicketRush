@@ -1,0 +1,14 @@
+# The apps. Every environment must also provide what they refer to:
+#   ConfigMap platform          where Redis, Kafka and SMTP are
+#   Secret    databases         one connection URL per service
+#   Secret    user-signing-key  the JWT signing key
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - catalog
+  - inventory
+  - booking
+  - user
+  - notification
+  - gateway
+  - web

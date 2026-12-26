@@ -1,0 +1,53 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  replicas: 2
+  selector:
+    matchLabels: { app: gateway }
+  template:
+    metadata:
+      labels:
+        app: gateway
+        uses-redis: "true"
+    spec:
+      terminationGracePeriodSeconds: 30
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: gateway
+          image: ticketrush/gateway:dev
+          ports:
+            - { name: http, containerPort: 8080 }
+          env:
+            - { name: USER_URL, value: "http://user:8080" }
+            - { name: CATALOG_URL, value: "http://catalog:8080" }
+            - { name: INVENTORY_URL, value: "http://inventory:8080" }
+            - { name: BOOKING_URL, value: "http://booking:8080" }
+            - { name: PAYMENT_URL, value: "http://payment:8080" } # answers 503 until payment is deployed
+            - { name: REDIS_URL, valueFrom: { configMapKeyRef: { name: platform, key: GATEWAY_REDIS_URL } } }
+            - { name: TRUSTED_PROXIES, valueFrom: { configMapKeyRef: { name: platform, key: TRUSTED_PROXIES } } }
+          readinessProbe: # failing: the Service stops sending traffic here
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe: # failing: the container is restarted
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+            timeoutSeconds: 2
+          startupProbe: # it waits up to a minute for user's signing keys before listening
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 3
+            failureThreshold: 30
+          lifecycle: # keep serving while the Service stops sending traffic, then SIGTERM
+            preStop: { sleep: { seconds: 5 } }
+          resources:
+            requests: { cpu: 50m, memory: 64Mi }
+            limits: { memory: 256Mi }
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }

@@ -1,0 +1,10 @@
+# Headless (no IP of its own): gives the pod the DNS name redpanda-0.redpanda.
+apiVersion: v1
+kind: Service
+metadata:
+  name: redpanda
+spec:
+  clusterIP: None
+  selector: { app: redpanda }
+  ports:
+    - { name: kafka, port: 9092, targetPort: kafka }

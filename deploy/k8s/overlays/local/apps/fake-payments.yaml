@@ -1,0 +1,25 @@
+# DEV ONLY: payments are faked in booking's memory, and /dev/bookings/{id}/pay marks one paid.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: booking
+spec:
+  replicas: 1 # a second pod wouldn't know about payments made in the first
+  template:
+    spec:
+      containers:
+        - name: booking
+          env:
+            - { name: DEV_FAKE_PAYMENTS, value: "true" }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gateway
+spec:
+  template:
+    spec:
+      containers:
+        - name: gateway
+          env:
+            - { name: DEV_ROUTES, value: "true" }

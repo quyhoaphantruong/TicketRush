@@ -1,0 +1,34 @@
+# Step 1: the namespace, and the settings and passwords every later step refers to.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ticketrush
+resources:
+  - namespace.yaml
+# The later steps are applied separately, so they need the plain names, without a hash.
+generatorOptions:
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: platform
+    literals:
+      - CATALOG_REDIS_URL=redis://redis:6379/0
+      - GATEWAY_REDIS_URL=redis://redis:6379/1
+      - KAFKA_BROKERS=redpanda-0.redpanda:9092
+      - SMTP_ADDR=mailpit:1025
+      # The cluster's pod addresses: Traefik, the Ingress controller, is one of them.
+      - TRUSTED_PROXIES=10.42.0.0/16
+# DEV ONLY passwords, the same throwaway ones as in docker-compose.yml. A real environment
+# must never keep its Secrets in git.
+secretGenerator:
+  - name: postgres-owner
+    type: kubernetes.io/basic-auth
+    literals:
+      - username=ticketrush
+      - password=ticketrush
+  - name: databases
+    literals:
+      - CATALOG=postgres://ticketrush:ticketrush@postgres-rw:5432/catalog?sslmode=require
+      - INVENTORY=postgres://ticketrush:ticketrush@postgres-rw:5432/inventory?sslmode=require
+      - BOOKING=postgres://ticketrush:ticketrush@postgres-rw:5432/booking?sslmode=require
+      - PAYMENT=postgres://ticketrush:ticketrush@postgres-rw:5432/payment?sslmode=require
+      - NOTIFICATION=postgres://ticketrush:ticketrush@postgres-rw:5432/notification?sslmode=require
+      - USERS=postgres://ticketrush:ticketrush@postgres-rw:5432/users?sslmode=require

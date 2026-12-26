@@ -1,0 +1,15 @@
+# Adds catalog pods when their average CPU passes 70% of the request (50m), and removes them
+# again after 5 quiet minutes. catalog is the one to scale: it is stateless and read-heavy.
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: catalog
+spec:
+  scaleTargetRef: { apiVersion: apps/v1, kind: Deployment, name: catalog }
+  minReplicas: 2
+  maxReplicas: 6
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target: { type: Utilization, averageUtilization: 70 }

@@ -1,0 +1,26 @@
+# The one way in: http://localhost:8088. Same origin for the pages and the API, so no CORS.
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ticketrush
+spec:
+  ingressClassName: traefik
+  rules:
+    - http:
+        paths:
+          - { path: /api, pathType: Prefix, backend: { service: { name: gateway, port: { name: http } } } }
+          - { path: /dev, pathType: Prefix, backend: { service: { name: gateway, port: { name: http } } } }
+          - { path: /, pathType: Prefix, backend: { service: { name: web, port: { name: http } } } }
+---
+# The caught emails: http://mailpit.localhost:8088 (browsers send *.localhost to this machine).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: mailpit
+spec:
+  ingressClassName: traefik
+  rules:
+    - host: mailpit.localhost
+      http:
+        paths:
+          - { path: /, pathType: Prefix, backend: { service: { name: mailpit, port: { name: http } } } }

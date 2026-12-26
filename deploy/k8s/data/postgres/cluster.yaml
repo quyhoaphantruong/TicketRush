@@ -1,0 +1,24 @@
+# Postgres run by the CloudNativePG operator: one primary and two replicas. If the primary
+# dies, the operator promotes a replica. It also creates the Services:
+#   postgres-rw   the primary; what our services use
+#   postgres-ro   the replicas, read-only
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres
+spec:
+  instances: 3
+  imageName: ghcr.io/cloudnative-pg/postgresql:16-minimal-trixie
+  bootstrap:
+    initdb:
+      database: app # unused: each service gets its own database (databases.yaml)
+      owner: ticketrush
+      secret: { name: postgres-owner }
+  postgresql:
+    parameters:
+      max_connections: "300" # each app pod opens up to one connection per CPU
+  storage:
+    size: 1Gi
+  resources:
+    requests: { cpu: 100m, memory: 256Mi }
+    limits: { memory: 512Mi }

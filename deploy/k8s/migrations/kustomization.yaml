@@ -1,0 +1,16 @@
+# One Job per database, using the SQL in services/<svc>/db/migrations.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - catalog.yaml
+  - ../../../services/catalog/db
+  - inventory.yaml
+  - ../../../services/inventory/db
+  - booking.yaml
+  - ../../../services/booking/db
+  - payment.yaml
+  - ../../../services/payment/db
+  - notification.yaml
+  - ../../../services/notification/db
+  - user.yaml
+  - ../../../services/user/db
