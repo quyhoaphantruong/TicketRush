@@ -45,7 +45,7 @@ func newTestRouter(f *fakeHolds, a *fakeAvailability) http.Handler {
 	if a == nil {
 		a = &fakeAvailability{}
 	}
-	return NewRouter(f, a, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	return NewRouter(f, a, fakeDB{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 }
 
 // decode parses a JSON response body; an empty body gives nil.

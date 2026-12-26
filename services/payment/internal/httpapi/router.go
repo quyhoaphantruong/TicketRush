@@ -26,7 +26,7 @@ type Webhooks interface {
 }
 
 // NewRouter wires the routes. secret is the webhook signing secret (whsec_...).
-func NewRouter(hooks Webhooks, secret string, log *slog.Logger) http.Handler {
+func NewRouter(hooks Webhooks, secret string, db Pinger, log *slog.Logger) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
@@ -34,6 +34,7 @@ func NewRouter(hooks Webhooks, secret string, log *slog.Logger) http.Handler {
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	r.Get("/readyz", readyz(db, log))
 	h := &webhookHandler{hooks: hooks, secret: secret, log: log}
 	r.Post("/api/v1/webhooks/stripe", h.stripe)
 	return r

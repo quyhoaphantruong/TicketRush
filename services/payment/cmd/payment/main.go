@@ -99,7 +99,7 @@ func run(log *slog.Logger) error {
 
 	public := &http.Server{
 		Addr:              ":" + port,
-		Handler:           httpapi.NewRouter(payments, webhookSecret, log),
+		Handler:           httpapi.NewRouter(payments, webhookSecret, pool, log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

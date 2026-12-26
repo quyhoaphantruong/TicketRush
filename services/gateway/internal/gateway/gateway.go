@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"strconv"
 	"strings"
@@ -54,6 +55,8 @@ type Config struct {
 	PerMinute int
 	// AuthPerMinute is the per-IP limit on POST /auth/login and /auth/register.
 	AuthPerMinute int
+	// TrustedProxies may set X-Forwarded-For. Empty: the header is ignored.
+	TrustedProxies []netip.Prefix
 	// DevRoutes exposes booking's /dev/* (fake payments), behind auth.
 	DevRoutes bool
 	// Transport talks to the services. nil: a default with timeouts.
@@ -189,7 +192,7 @@ func (g *gw) requireUser(next http.Handler) http.Handler {
 // limit applies the general limit: per user when signed in, else per client IP.
 func (g *gw) limit(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		who := "ip:" + clientIP(r)
+		who := "ip:" + g.clientIP(r)
 		if id, ok := userFrom(r.Context()); ok {
 			who = "user:" + id.String()
 		}
@@ -202,7 +205,7 @@ func (g *gw) limit(next http.Handler) http.Handler {
 // limitAuth applies the strict per-IP limit on login and sign-up, to slow password guessing.
 func (g *gw) limitAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if g.allow(w, r, "auth", "ip:"+clientIP(r), g.cfg.AuthPerMinute) {
+		if g.allow(w, r, "auth", "ip:"+g.clientIP(r), g.cfg.AuthPerMinute) {
 			next.ServeHTTP(w, r)
 		}
 	})
@@ -255,11 +258,11 @@ func (g *gw) proxy(name string, target *url.URL) http.HandlerFunc {
 
 func defaultTransport() http.RoundTripper {
 	return &http.Transport{
-		Proxy:                 nil, // never send service traffic through an HTTP proxy from env
-		DialContext:           (&net.Dialer{Timeout: 2 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
-		MaxIdleConns:          200,
-		MaxIdleConnsPerHost:   50,
-		IdleConnTimeout:       90 * time.Second,
+		Proxy:               nil, // never send service traffic through an HTTP proxy from env
+		DialContext:         (&net.Dialer{Timeout: 2 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		MaxIdleConns:        200,
+		MaxIdleConnsPerHost: 50,
+		IdleConnTimeout:     90 * time.Second,
 		// POST /bookings waits on inventory and payment (each with retries), so allow more
 		// than a quick read needs.
 		ResponseHeaderTimeout: 30 * time.Second,
@@ -312,7 +315,7 @@ func (g *gw) accessLog(next http.Handler) http.Handler {
 			"duration_ms", float64(time.Since(start).Microseconds()) / 1000,
 			"bytes", ww.BytesWritten(),
 			"request_id", r.Header.Get("X-Request-ID"),
-			"client_ip", clientIP(r),
+			"client_ip", g.clientIP(r),
 		}
 		// X-User-ID is set by identify only from a verified token.
 		if uid := r.Header.Get("X-User-ID"); uid != "" {
@@ -338,15 +341,44 @@ func bearer(r *http.Request) (string, bool) {
 	return t, t != ""
 }
 
-// clientIP is the TCP peer. X-Forwarded-For is not trusted: anyone can write it. Behind
-// the Phase 3 Ingress this becomes the Ingress's address, and the gateway will need to
-// trust the header from that one hop.
-func clientIP(r *http.Request) string {
+// clientIP is the TCP peer, unless that peer is a trusted proxy (the Ingress). Then it is
+// the last X-Forwarded-For address that isn't a trusted proxy itself. Reading from the right
+// matters: proxies append, so anything further left may have been written by the client.
+func (g *gw) clientIP(r *http.Request) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		return r.RemoteAddr
 	}
-	return host
+	if !g.trusted(host) {
+		return host
+	}
+	client := host
+	hops := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(hops) - 1; i >= 0; i-- {
+		addr, err := netip.ParseAddr(strings.TrimSpace(hops[i]))
+		if err != nil {
+			break // empty or garbage: keep the last address a trusted proxy vouched for
+		}
+		client = addr.Unmap().String()
+		if !g.trusted(client) {
+			break
+		}
+	}
+	return client
+}
+
+func (g *gw) trusted(ip string) bool {
+	addr, err := netip.ParseAddr(ip)
+	if err != nil {
+		return false
+	}
+	addr = addr.Unmap()
+	for _, p := range g.cfg.TrustedProxies {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
 }
 
 type errorBody struct {

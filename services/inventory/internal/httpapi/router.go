@@ -28,7 +28,7 @@ type Availability interface {
 }
 
 // NewRouter wires all routes.
-func NewRouter(holds Holds, avail Availability, log *slog.Logger) http.Handler {
+func NewRouter(holds Holds, avail Availability, db Pinger, log *slog.Logger) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
@@ -36,6 +36,7 @@ func NewRouter(holds Holds, avail Availability, log *slog.Logger) http.Handler {
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	r.Get("/readyz", readyz(db, log))
 
 	h := &holdsHandler{holds: holds, log: log}
 	a := &availabilityHandler{avail: avail, log: log}

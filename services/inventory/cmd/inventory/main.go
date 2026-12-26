@@ -102,7 +102,7 @@ func run(log *slog.Logger) error {
 
 	public := &http.Server{
 		Addr:              ":" + port,
-		Handler:           httpapi.NewRouter(holds, availability.NewService(pool), log),
+		Handler:           httpapi.NewRouter(holds, availability.NewService(pool), pool, log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

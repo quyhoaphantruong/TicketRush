@@ -41,7 +41,7 @@ func (f *fakeHooks) HandleWebhook(_ context.Context, ev payment.WebhookEvent) er
 func serve(t *testing.T) (*fakeHooks, *httptest.Server) {
 	t.Helper()
 	h := &fakeHooks{}
-	srv := httptest.NewServer(httpapi.NewRouter(h, testSecret, slog.New(slog.NewTextHandler(io.Discard, nil))))
+	srv := httptest.NewServer(httpapi.NewRouter(h, testSecret, nil, slog.New(slog.NewTextHandler(io.Discard, nil))))
 	t.Cleanup(srv.Close)
 	return h, srv
 }

@@ -17,10 +17,12 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
@@ -53,6 +55,10 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	authPerMinute, err := intEnv("AUTH_RATE_LIMIT_PER_MINUTE", 10)
+	if err != nil {
+		return err
+	}
+	proxies, err := prefixesEnv("TRUSTED_PROXIES")
 	if err != nil {
 		return err
 	}
@@ -110,13 +116,14 @@ func run(log *slog.Logger) error {
 	srv := &http.Server{
 		Addr: ":" + port,
 		Handler: gateway.NewRouter(gateway.Config{
-			Upstreams:     ups,
-			Verifier:      auth.NewVerifier(keys),
-			Limiter:       limiter,
-			PerMinute:     perMinute,
-			AuthPerMinute: authPerMinute,
-			DevRoutes:     dev,
-			Log:           log,
+			Upstreams:      ups,
+			Verifier:       auth.NewVerifier(keys),
+			Limiter:        limiter,
+			PerMinute:      perMinute,
+			AuthPerMinute:  authPerMinute,
+			TrustedProxies: proxies,
+			DevRoutes:      dev,
+			Log:            log,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       15 * time.Second,
@@ -169,6 +176,22 @@ func upstreams() (gateway.Upstreams, error) {
 		*s.dst = parsed
 	}
 	return u, errors.Join(errs...)
+}
+
+// prefixesEnv reads a comma-separated list of CIDRs, e.g. "10.42.0.0/16,10.0.0.0/8".
+func prefixesEnv(name string) ([]netip.Prefix, error) {
+	var out []netip.Prefix
+	for s := range strings.SplitSeq(os.Getenv(name), ",") {
+		if s = strings.TrimSpace(s); s == "" {
+			continue
+		}
+		p, err := netip.ParsePrefix(s)
+		if err != nil {
+			return nil, fmt.Errorf("%s must be a comma-separated list of CIDRs like 10.42.0.0/16: %w", name, err)
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }
 
 func intEnv(name string, def int) (int, error) {

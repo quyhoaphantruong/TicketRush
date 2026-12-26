@@ -37,7 +37,7 @@ The path goes to the service unchanged. The JWKS and the services' internal port
 5. **Proxy**: `httputil.ReverseProxy` adds `X-Forwarded-For`. A service that can't be reached gets `503 SERVICE_UNAVAILABLE` with `Retry-After`. It waits up to 30s for the answer to start.
 6. **Access log**: one JSON line with `method`, `path`, `route` (the pattern, e.g. `/api/v1/bookings/*`), `status`, `duration_ms`, `user_id`, `request_id`, `client_ip`.
 
-**Client IP** is the TCP peer. `X-Forwarded-For` from clients is not trusted, because anyone can write it. Locally, everyone using the Vite dev server shares its IP, which is fine for one developer. Behind the Phase 3 Ingress, the gateway will trust that header from the Ingress only.
+**Client IP** is the TCP peer. `X-Forwarded-For` from clients is not trusted, because anyone can write it. Locally, everyone using the Vite dev server shares its IP, which is fine for one developer. Behind an Ingress, set `TRUSTED_PROXIES` to the Ingress's address range: then the header is read, from the right, but only on requests that come from there.
 
 ## Signing keys
 
@@ -52,6 +52,7 @@ At startup the gateway fetches `JWKS_URL` (default `USER_URL/.well-known/jwks.js
 | `REDIS_URL` | empty: no rate limiting | |
 | `RATE_LIMIT_PER_MINUTE` | `300` | `0` turns it off |
 | `AUTH_RATE_LIMIT_PER_MINUTE` | `10` | `0` turns it off |
+| `TRUSTED_PROXIES` | empty | Comma-separated CIDRs that may set `X-Forwarded-For`, e.g. `10.42.0.0/16`. Empty: the header is ignored |
 | `DEV_ROUTES` | `false` | `true` exposes booking's `/dev/*` |
 | `PORT` | `8080` | Compose publishes it as `8000` |
 

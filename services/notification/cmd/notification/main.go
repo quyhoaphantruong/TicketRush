@@ -2,7 +2,7 @@
 // BookingExpired and BookingRefunded event on booking.events. It reads Kafka at
 // KAFKA_BROKERS, sends over SMTP at SMTP_ADDR (Mailpit locally) and dedupes in its own
 // database (DATABASE_URL). The address comes from the user service's internal API at
-// USER_URL (e.g. http://user:9090). GET /healthz on PORT (default 8080).
+// USER_URL (e.g. http://user:9090). GET /healthz and /readyz on PORT (default 8080).
 package main
 
 import (
@@ -71,6 +71,30 @@ func envOr(key, def string) string {
 	return def
 }
 
+type pinger interface {
+	Ping(ctx context.Context) error
+}
+
+// newMux has only the probes. /readyz needs the database; /healthz doesn't, because failing
+// it restarts the pod, which fixes nothing when the database is what is down.
+func newMux(db pinger, log *slog.Logger) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
+		ctx, cancel := context.WithTimeout(r.Context(), time.Second)
+		defer cancel()
+		if err := db.Ping(ctx); err != nil {
+			log.WarnContext(r.Context(), "not ready: database unreachable", "err", err)
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	})
+	return mux
+}
+
 func run(log *slog.Logger) error {
 	cfg, err := loadConfig()
 	if err != nil {
@@ -117,10 +141,7 @@ func run(log *slog.Logger) error {
 	closeKafka = closeBus
 	log.Info("consuming booking.events", "smtp", cfg.smtpAddr, "from", cfg.mailFrom, "users", cfg.userURL)
 
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusOK)
-	})
+	mux := newMux(pool, log)
 	srv := &http.Server{
 		Addr:              ":" + cfg.port,
 		Handler:           mux,

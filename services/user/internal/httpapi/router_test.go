@@ -48,7 +48,7 @@ func (f *fakeAccounts) Get(_ context.Context, id uuid.UUID) (account.User, error
 func serve(t *testing.T, f *fakeAccounts, method, path, body string, header map[string]string) (int, map[string]any, http.Header) {
 	t.Helper()
 	jwks := token.JWKS{Keys: []token.JWK{{Kty: "OKP", Crv: "Ed25519", X: "x", Kid: "k1", Alg: "EdDSA", Use: "sig"}}}
-	h := NewRouter(f, jwks, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	h := NewRouter(f, jwks, fakeDB{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
 	for k, v := range header {
 		req.Header.Set(k, v)

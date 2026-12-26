@@ -31,7 +31,7 @@ type Accounts interface {
 }
 
 // NewRouter wires the routes.
-func NewRouter(accounts Accounts, jwks token.JWKS, log *slog.Logger) http.Handler {
+func NewRouter(accounts Accounts, jwks token.JWKS, db Pinger, log *slog.Logger) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
@@ -39,6 +39,7 @@ func NewRouter(accounts Accounts, jwks token.JWKS, log *slog.Logger) http.Handle
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	r.Get("/readyz", readyz(db, log))
 
 	// The public key changes only when the key file does, so let the gateway cache it.
 	jwksBody, _ := json.Marshal(jwks)

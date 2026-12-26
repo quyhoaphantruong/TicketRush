@@ -22,7 +22,7 @@ type Catalog interface {
 }
 
 // NewRouter wires all routes.
-func NewRouter(cat Catalog, log *slog.Logger) http.Handler {
+func NewRouter(cat Catalog, db Pinger, log *slog.Logger) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
@@ -30,6 +30,7 @@ func NewRouter(cat Catalog, log *slog.Logger) http.Handler {
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	r.Get("/readyz", readyz(db, log))
 
 	h := &eventsHandler{cat: cat, log: log}
 	r.Route("/api/v1", func(r chi.Router) {

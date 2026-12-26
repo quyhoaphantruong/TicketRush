@@ -30,7 +30,7 @@ type FakePayer interface {
 
 // NewRouter wires all routes. devPay non-nil adds the DEV-ONLY POST /dev/bookings/{id}/pay;
 // main passes it only when DEV_FAKE_PAYMENTS=true.
-func NewRouter(bookings Bookings, devPay FakePayer, log *slog.Logger) http.Handler {
+func NewRouter(bookings Bookings, devPay FakePayer, db Pinger, log *slog.Logger) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware.RequestID)
 	r.Use(middleware.Recoverer)
@@ -38,6 +38,7 @@ func NewRouter(bookings Bookings, devPay FakePayer, log *slog.Logger) http.Handl
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
+	r.Get("/readyz", readyz(db, log))
 
 	h := &bookingsHandler{bookings: bookings, log: log}
 	r.Route("/api/v1", func(r chi.Router) {

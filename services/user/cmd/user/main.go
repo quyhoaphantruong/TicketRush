@@ -122,7 +122,7 @@ func run(log *slog.Logger) error {
 
 	public := &http.Server{
 		Addr:              ":" + port,
-		Handler:           httpapi.NewRouter(accounts, signer.JWKS(), log),
+		Handler:           httpapi.NewRouter(accounts, signer.JWKS(), pool, log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

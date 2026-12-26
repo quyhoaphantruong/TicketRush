@@ -126,7 +126,7 @@ func run(log *slog.Logger) error {
 
 	srv := &http.Server{
 		Addr:              ":" + port,
-		Handler:           httpapi.NewRouter(bookings, devPay, log),
+		Handler:           httpapi.NewRouter(bookings, devPay, pool, log),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      20 * time.Second, // a request may wait on inventory and payment calls

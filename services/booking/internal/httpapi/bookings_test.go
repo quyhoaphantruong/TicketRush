@@ -108,7 +108,7 @@ func wantError(t *testing.T, rec *httptest.ResponseRecorder, body map[string]any
 }
 
 func router(f *fakeBookings) http.Handler {
-	return httpapi.NewRouter(f, nil, slog.New(slog.DiscardHandler))
+	return httpapi.NewRouter(f, nil, nil, slog.New(slog.DiscardHandler))
 }
 
 func TestCreate(t *testing.T) {
@@ -293,7 +293,7 @@ func TestDevPay(t *testing.T) {
 	payments := fakepayment.New()
 	_, _ = payments.CreatePayment(context.Background(), sample.ID, 10000, "USD")
 	f := &fakeBookings{booking: sample}
-	h := httpapi.NewRouter(f, payments, slog.New(slog.DiscardHandler))
+	h := httpapi.NewRouter(f, payments, nil, slog.New(slog.DiscardHandler))
 	rec, body := do(t, h, request{method: "POST", path: path, user: user.String()})
 	if rec.Code != 200 || body["status"] != "CONFIRMED" || f.paid != 1 {
 		t.Fatalf("got %d %v, paid %d", rec.Code, body, f.paid)
@@ -309,7 +309,7 @@ func TestDevPay(t *testing.T) {
 	wantError(t, rec, body, 409, "PAYMENT_NOT_PAYABLE")
 
 	// Other user's booking.
-	h = httpapi.NewRouter(&fakeBookings{err: booking.ErrBookingNotFound}, payments, slog.New(slog.DiscardHandler))
+	h = httpapi.NewRouter(&fakeBookings{err: booking.ErrBookingNotFound}, payments, nil, slog.New(slog.DiscardHandler))
 	rec, body = do(t, h, request{method: "POST", path: path, user: uuid.NewString()})
 	wantError(t, rec, body, 404, "BOOKING_NOT_FOUND")
 	rec, body = do(t, h, request{method: "POST", path: path})

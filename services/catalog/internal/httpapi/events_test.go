@@ -55,7 +55,7 @@ var (
 func do(t *testing.T, f *fakeCatalog, path string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()
 	w := httptest.NewRecorder()
-	NewRouter(f, slog.New(slog.NewTextHandler(io.Discard, nil))).ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+	NewRouter(f, fakeDB{}, slog.New(slog.NewTextHandler(io.Discard, nil))).ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
 	var body map[string]any
 	if w.Body.Len() > 0 {
 		if err := json.Unmarshal(w.Body.Bytes(), &body); err != nil {
@@ -211,7 +211,7 @@ func TestErrors(t *testing.T) {
 
 func TestHealthz(t *testing.T) {
 	w := httptest.NewRecorder()
-	NewRouter(&fakeCatalog{}, slog.Default()).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	NewRouter(&fakeCatalog{}, fakeDB{}, slog.Default()).ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/healthz", nil))
 	if w.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", w.Code)
 	}
