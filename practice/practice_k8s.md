@@ -752,3 +752,30 @@ Drawing that graph is the exercise. Compare it with `docs/diagrams/` and the ser
 4. What does a StatefulSet give Postgres that a Deployment with a PVC doesn't, and what does it *not* give?
 5. Booking at 10 replicas: what scales with it (HTTP, re-driver, relay, consumer), and what's capped by partitions?
 6. What does the NetworkPolicy on 9090 protect against, and what doesn't it protect against?
+
+---
+
+## 7. Rewrite the real manifests
+
+`deploy/k8s` holds the finished setup. To practise, delete one file, write it again from memory, and compare with `git diff`. Easy to hard:
+
+1. `base/catalog/service.yaml`
+2. `data/redis/deployment.yaml`, with its probe
+3. `base/inventory/deployment.yaml`: two ports, both probes, `preStop`
+4. `base/catalog/hpa.yaml` and `pdb.yaml`
+5. `migrations/catalog.yaml`, with the ConfigMap in `services/catalog/db/kustomization.yaml`
+6. `overlays/local/apps/network-policy.yaml`
+
+Check each one with `kubectl diff -k deploy/k8s/overlays/local/apps` (or `data`, `migrations`), then `deploy/k8s/up.sh` and `deploy/k8s/smoke.sh`.
+
+### Questions still open
+
+Answer these before trying them:
+
+1. Why is `replicas: 2` a bad idea for our Redis?
+2. Delete the Redis pod. Does catalog crash? What happens to the gateway's rate limits?
+3. Exercise 1.1: delete `postgres-0`. Is the data still there? (Use the StatefulSet from section 1 in its own namespace; the real setup uses an operator.)
+4. With 2 replicas, `maxUnavailable: 25%` and `maxSurge: 25%`: how many pods may exist during a rollout, and how many must be available?
+5. Why does `/healthz` not check the database?
+6. A pod says `1/1 Running`, but every request fails with `relation "events" does not exist`. What was skipped?
+7. Why does deleting the `catalog` HPA not bring the pods back to 2?

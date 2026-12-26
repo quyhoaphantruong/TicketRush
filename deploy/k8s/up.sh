@@ -92,7 +92,16 @@ for image in "${OURS[@]}"; do
 done
 
 step "Settings and secrets"
+RESTART=$BUILD # same :dev tag, new image: pods must be replaced to use it
+# Pods read settings only when they start, so a change needs a restart too. (kubectl's
+# "configured" is no use here: it also says that when nothing changed.)
+settings_version() {
+  k get configmap/platform secret/databases --ignore-not-found \
+    -o jsonpath='{.items[*].metadata.resourceVersion}' 2>/dev/null || true
+}
+before=$(settings_version)
 k apply -k "$OVERLAY/config"
+[ "$before" = "$(settings_version)" ] || RESTART=true
 # The JWT signing key: made once per cluster, never written to the repo.
 if ! k get secret user-signing-key >/dev/null 2>&1; then
   keys=$TMP/keys
@@ -130,9 +139,7 @@ run_jobs "$OVERLAY/seed" {catalog,inventory}-seed
 step "Apps"
 k apply -k "$OVERLAY/apps"
 APPS=("${SERVICES[@]/#/deployment/}" deployment/web)
-if $EXISTED && $BUILD; then
-  k rollout restart "${APPS[@]}" # same :dev tag, new image: pods must be replaced to use it
-fi
+if $EXISTED && $RESTART; then k rollout restart "${APPS[@]}"; fi
 k rollout status "${APPS[@]}" --timeout=300s
 
 step "Waiting for http://localhost:8088"

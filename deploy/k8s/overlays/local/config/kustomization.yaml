@@ -24,11 +24,13 @@ secretGenerator:
     literals:
       - username=ticketrush
       - password=ticketrush
+  # connect_timeout: after a failover, connections being opened to the dead primary would
+  # otherwise hang for 2 minutes, and with them booking's outbox (so, the emails).
   - name: databases
     literals:
-      - CATALOG=postgres://ticketrush:ticketrush@postgres-rw:5432/catalog?sslmode=require
-      - INVENTORY=postgres://ticketrush:ticketrush@postgres-rw:5432/inventory?sslmode=require
-      - BOOKING=postgres://ticketrush:ticketrush@postgres-rw:5432/booking?sslmode=require
-      - PAYMENT=postgres://ticketrush:ticketrush@postgres-rw:5432/payment?sslmode=require
-      - NOTIFICATION=postgres://ticketrush:ticketrush@postgres-rw:5432/notification?sslmode=require
-      - USERS=postgres://ticketrush:ticketrush@postgres-rw:5432/users?sslmode=require
+      - CATALOG=postgres://ticketrush:ticketrush@postgres-rw:5432/catalog?sslmode=require&connect_timeout=3
+      - INVENTORY=postgres://ticketrush:ticketrush@postgres-rw:5432/inventory?sslmode=require&connect_timeout=3
+      - BOOKING=postgres://ticketrush:ticketrush@postgres-rw:5432/booking?sslmode=require&connect_timeout=3
+      - PAYMENT=postgres://ticketrush:ticketrush@postgres-rw:5432/payment?sslmode=require&connect_timeout=3
+      - NOTIFICATION=postgres://ticketrush:ticketrush@postgres-rw:5432/notification?sslmode=require&connect_timeout=3
+      - USERS=postgres://ticketrush:ticketrush@postgres-rw:5432/users?sslmode=require&connect_timeout=3

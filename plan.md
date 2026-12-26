@@ -85,11 +85,12 @@ Do this the way you would in a system design interview. It is the practice.
 Why here: until now every service trusts an `X-User-ID` header that curl or the frontend makes up, and notification has no real address to send to. Both are fine for testing the saga, but not for a demo. Doing it before Phase 3 means Kubernetes gets the final set of services and one Ingress in front of the gateway, instead of re-plumbing routes later. It is small (basic CRUD, a JWT middleware), so it doesn't hold up the harder phases.
 
 ### Phase 3: Kubernetes, locally
-- [ ] Use `kind` or `k3d`, with Helm charts or Kustomize
-- [ ] Learn Deployments, Services, Ingress, ConfigMaps and Secrets
-- [ ] Learn liveness/readiness probes, resource requests, the Horizontal Pod Autoscaler (HPA) and PodDisruptionBudgets
-- [ ] Run Postgres with the CloudNativePG operator
+- [x] Use `k3d` with Kustomize (`deploy/k8s`, `docs/adr/kubernetes.md`)
+- [x] Learn Deployments, Services, Ingress, ConfigMaps and Secrets
+- [x] Learn liveness/readiness probes, resource requests, the Horizontal Pod Autoscaler (HPA) and PodDisruptionBudgets
+- [x] Run Postgres with the CloudNativePG operator
 - ✅ Exit test: the whole system runs with one command, and pods heal themselves when you delete them
+- [x] Exit test passed on 2026-12-27: `deploy/k8s/up.sh` starts everything; after deleting every app pod, then the Postgres primary, purchases still worked. Fake payments; the payment service is not deployed (it needs Stripe keys)
 
 ### Phase 4: Observability and resilience
 - [ ] Tracing: OpenTelemetry → Tempo or Jaeger
