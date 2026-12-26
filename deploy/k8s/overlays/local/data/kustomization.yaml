@@ -7,3 +7,5 @@ resources:
   - ../../../data/redpanda
   - ../../../data/redis
   - ../../../data/mailpit
+patches:
+  - path: fast-checkpoint.yaml

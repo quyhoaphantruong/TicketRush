@@ -1,0 +1,12 @@
+# A new replica starts by waiting for a checkpoint on the primary. Postgres spreads one over
+# 4.5 minutes to go easy on the disk (checkpoint_timeout x checkpoint_completion_target).
+# That is right in production; here it only makes up.sh slow.
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: postgres
+spec:
+  postgresql:
+    parameters:
+      checkpoint_timeout: 1min
+      checkpoint_completion_target: "0.1"

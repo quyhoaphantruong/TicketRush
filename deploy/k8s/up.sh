@@ -12,7 +12,8 @@ CLUSTER=ticketrush
 CNPG_VERSION=1.31.0
 SERVICES=(catalog inventory booking user notification gateway)
 THIRD_PARTY=(postgres:16-alpine redis:7-alpine migrate/migrate:v4.18.1 axllent/mailpit:v1.21.0
-  docker.redpanda.com/redpandadata/redpanda:v24.2.7)
+  docker.redpanda.com/redpandadata/redpanda:v24.2.7
+  "ghcr.io/cloudnative-pg/cloudnative-pg:$CNPG_VERSION" ghcr.io/cloudnative-pg/postgresql:16-minimal-trixie)
 OVERLAY=deploy/k8s/overlays/local
 
 BUILD=false
@@ -107,7 +108,7 @@ kc apply --server-side -f \
   "https://github.com/cloudnative-pg/cloudnative-pg/releases/download/v$CNPG_VERSION/cnpg-$CNPG_VERSION.yaml" >/dev/null
 kc -n cnpg-system rollout status deployment/cnpg-controller-manager --timeout=300s
 
-step "Data stores (the first time, Postgres takes a few minutes)"
+step "Data stores (the first time, Postgres takes a minute or two)"
 k delete job redpanda-topics --ignore-not-found >/dev/null
 # The operator checks our Postgres objects through a webhook that may need a few more seconds.
 for try in 1 2 3 4 5 6; do
